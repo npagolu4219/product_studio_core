@@ -442,15 +442,29 @@ export class HomeComponent implements OnInit, AfterViewChecked, OnDestroy {
   }
 
   // ── Project tabs: Chat · Context · Documents ──
-  projectTab: ProjectTab = 'chat';
+  private storedTab: ProjectTab = 'chat';
+  /** The open tab; falls back to Chat when the chosen tab has nothing left to show. */
+  get projectTab(): ProjectTab {
+    return this.projectTabs.some(t => t.id === this.storedTab) ? this.storedTab : 'chat';
+  }
+  set projectTab(tab: ProjectTab) {
+    this.storedTab = tab;
+  }
 
   get projectTabs(): { id: ProjectTab; label: string; icon: string; badge?: string }[] {
+    // Only tabs with something in them: Context and Documents appear once they have items,
+    // Chat once the chat has started or another tab is there to switch back from.
     const docs = this.projectDocuments.length;
-    return [
-      { id: 'chat', label: 'Chat', icon: 'message-square' },
-      { id: 'context', label: 'Context', icon: 'layers', badge: this.contextCount ? String(this.contextCount) : undefined },
-      { id: 'documents', label: 'Documents', icon: 'file-text', badge: docs ? String(docs) : undefined }
-    ];
+    const tabs: { id: ProjectTab; label: string; icon: string; badge?: string }[] = [];
+    if (this.contextCount) tabs.push({ id: 'context', label: 'Context', icon: 'layers', badge: String(this.contextCount) });
+    if (docs) tabs.push({ id: 'documents', label: 'Documents', icon: 'file-text', badge: String(docs) });
+    if (tabs.length || this.conversationStarted) tabs.unshift({ id: 'chat', label: 'Chat', icon: 'message-square' });
+    return tabs;
+  }
+
+  /** The tab bar shows once there's more than one tab to switch between. */
+  get showProjectTabs(): boolean {
+    return this.projectMode && this.projectTabs.length > 1;
   }
 
   setProjectTab(tab: ProjectTab): void {
