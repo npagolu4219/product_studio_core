@@ -28,7 +28,7 @@
           <span class="psc-pw-chat" *ngIf="activeConversation as ac" [title]="ac.title">{{ ac.title }}</span>
         </div>
       </header>
-      <nav class="psc-pw-tabs" *ngIf="projectMode" role="tablist" aria-label="Project" data-tour="pw-tabs">
+      <nav class="psc-pw-tabs" *ngIf="showProjectTabs" role="tablist" aria-label="Project" data-tour="pw-tabs">
         <button type="button" role="tab" class="psc-pw-tab" [attr.title]="t.label" *ngFor="let t of projectTabs; let i = index; trackBy: trackById" [id]="'pw-tab-' + t.id"
           [attr.aria-selected]="projectTab === t.id" [attr.aria-controls]="'pw-panel-' + t.id" [tabindex]="projectTab === t.id ? 0 : -1"
           [class.active]="projectTab === t.id" (click)="setProjectTab(t.id)" (keydown)="onTabKeydown($event, i)">
