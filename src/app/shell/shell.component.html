@@ -42,13 +42,13 @@
         <span class="psc-rail-badge" *ngIf="item.route === 'jobs' && runningJobsCount > 0">{{ runningJobsCount }}</span>
       </button>
 
-      <button type="button" class="psc-rail-item psc-rail-more" role="listitem" (click)="toggleMore()" [class.has-active]="moreActive && !moreOpen"
+      <button type="button" class="psc-rail-item psc-rail-more" role="listitem" *ngIf="moreNavItems.length" (click)="toggleMore()" [class.has-active]="moreActive && !moreOpen"
         [attr.aria-expanded]="moreOpen" aria-controls="psc-rail-more-items" [attr.title]="railCollapsed ? (moreOpen ? 'Less' : 'More') : null">
         <lucide-icon [name]="moreOpen ? 'chevron-up' : 'ellipsis'" [size]="20"></lucide-icon>
         <span class="psc-rail-label">{{ moreOpen ? 'Less' : 'More' }}</span>
         <span class="psc-rail-badge" *ngIf="!moreOpen && runningJobsCount > 0" [attr.aria-label]="runningJobsCount + ' running jobs'">{{ runningJobsCount }}</span>
       </button>
-      <div class="psc-rail-more-items" id="psc-rail-more-items" *ngIf="moreOpen">
+      <div class="psc-rail-more-items" id="psc-rail-more-items" *ngIf="moreOpen && moreNavItems.length">
         <button type="button" class="psc-rail-item psc-rail-item--sub" role="listitem" *ngFor="let item of moreNavItems" [class.active]="activeRoute === item.route"
           [attr.aria-current]="activeRoute === item.route ? 'page' : null" (click)="navigate(item.route)"
           [attr.title]="railCollapsed ? item.label : null" [attr.aria-label]="item.label">

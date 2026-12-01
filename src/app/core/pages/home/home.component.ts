@@ -33,8 +33,12 @@ import {
   isChatMode
 } from '../../constants/artifact-options';
 import { GOLDEN_WORKFLOWS, GoldenWorkflow, getWorkflow, workflowStepIndex, workflowSummary } from '../../constants/golden-workflows';
+import {
+  AGENT_ARTIFACTS, AGENT_KINDS, AGENT_TRACKS, AgentIndexEntry, AgentPhase, AgentTrack, agentCount, getAgent, groupByPhase, phaseLabel, searchAgents
+} from '../../constants/agent-catalog';
+import { FEATURES } from '../../constants/features';
 
-type PromptMenu = 'project' | 'artifact' | 'context' | 'move' | 'team';
+type PromptMenu = 'project' | 'artifact' | 'context' | 'move' | 'team' | 'agents';
 /** One row in the Golden workflow menu: chat only, a workflow, or a single document. */
 interface ModeEntry { kind: 'chat' | 'workflow' | 'doc'; id: string; label: string; desc?: string; icon: string; }
 /** Tabs in a project's header. The left panel holds only the chat history. */
@@ -56,6 +60,8 @@ interface RouteState {
   prompt?: string | null;
   /** ?context=<memoryId> ("Use in chat" on Product Memory) pre-selects that item as knowledge. */
   contextId: string | null;
+  /** ?agent=<name> ("Use in chat" on the Agent Catalog) selects that agent for the new chat. */
+  agentId?: string | null;
   conversation?: Conversation;
   pending: boolean;
 }
@@ -342,6 +348,43 @@ export class HomeComponent implements OnInit, AfterViewChecked, OnDestroy {
 
   /** Which prompt-bar popover is open (project, artifact picker, knowledge sources, refine). */
   openMenu: PromptMenu | null = null;
+
+  // ── Agents (from the Agent Catalog): the selected agent runs on every message until removed ──
+  readonly agentKinds = AGENT_KINDS;
+  readonly phaseLabel = phaseLabel;
+  readonly agentTracks = AGENT_TRACKS.map(t => ({ ...t, count: agentCount(t.id) })).filter(t => t.count);
+  /** Agents in chat are hidden for now (FEATURES.agentCatalog): no picker, no chip, catalog links ignored. */
+  readonly agentsEnabled: boolean = FEATURES.agentCatalog;
+  selectedAgentId: string | null = null;
+  agentQuery = '';
+  agentTrack: AgentTrack = 'pe';
+
+  get selectedAgent(): AgentIndexEntry | undefined { return getAgent(this.selectedAgentId); }
+
+  /** Agents in the picker: the chosen track, or every track while searching. */
+  get agentGroups(): { phase: AgentPhase; agents: AgentIndexEntry[] }[] {
+    return groupByPhase(searchAgents(this.agentQuery, this.agentQuery.trim() ? 'all' : this.agentTrack));
+  }
+
+  /** What the selected agent drafts, if its output is a Product Studio document. */
+  get agentDraftLabel(): string | null {
+    const id = this.selectedAgentId ? AGENT_ARTIFACTS[this.selectedAgentId] : undefined;
+    return id ? getArtifactLabel(id) : null;
+  }
+
+  selectAgent(name: string): void {
+    this.selectedAgentId = this.selectedAgentId === name ? null : name;
+    this.openMenu = null;
+    const a = this.selectedAgent;
+    this.voiceMessage = a ? `${a.name} runs on your next message${this.agentDraftLabel ? ' and drafts a ' + this.agentDraftLabel : ''}.` : '';
+    this.focusPrompt();
+  }
+
+  clearAgent(): void {
+    this.selectedAgentId = null;
+    this.voiceMessage = '';
+    this.focusPrompt();
+  }
   /** Keyboard-highlighted option in the artifact picker. */
   artifactMenuIndex = 0;
 
@@ -639,7 +682,7 @@ export class HomeComponent implements OnInit, AfterViewChecked, OnDestroy {
     if (!p) return;
     const fresh = this.sources.lifecycleItems(p.id);
     const had = this.attachments.some(a => a.kind === 'pdlc' && a.projectId === p.id);
-    if (!had && this.activeConversation) return; // the PM removed it from this chat on purpose
+    if (!had) return; // only refresh lifecycle context the chat already has; never add it by default
     this.attachments = [...this.attachments.filter(a => !(a.kind === 'pdlc' && a.projectId === p.id)), ...fresh];
     this.contextChanged();
   }
@@ -747,9 +790,10 @@ export class HomeComponent implements OnInit, AfterViewChecked, OnDestroy {
           const projectId = query.get('project');
           const kickoff = query.get('kickoff') === '1';
           const contextId = query.get('context');
+          const agentId = query.get('agent');
           const prompt = query.get('prompt');
           if (!conversationId) {
-            return of<RouteState>({ artifactId, conversationId: null, openArtifactId: null, projectId, kickoff, contextId, prompt, pending: false });
+            return of<RouteState>({ artifactId, conversationId: null, openArtifactId: null, projectId, kickoff, contextId, agentId, prompt, pending: false });
           }
           return combineLatest([
             this.conversations.watchConversation(conversationId),
@@ -791,7 +835,12 @@ export class HomeComponent implements OnInit, AfterViewChecked, OnDestroy {
       this.knowledgeQuery = '';
       this.knowledgeFilter = 'all';
     }
-    if (this.openMenu === 'context' || this.openMenu === 'project' || this.openMenu === 'team') this.placePopover(menu === 'context' && this.panelContextMenu ? '.psc-pp-context-anchor' : '.psc-prompt-composer');
+    if (this.openMenu === 'agents') {
+      this.agentQuery = '';
+      if (this.selectedAgent) this.agentTrack = this.selectedAgent.track;
+      setTimeout(() => this.homeRoot?.nativeElement.querySelector<HTMLInputElement>('#agent-search')?.focus());
+    }
+    if (this.openMenu === 'context' || this.openMenu === 'project' || this.openMenu === 'team' || this.openMenu === 'agents') this.placePopover(menu === 'context' && this.panelContextMenu ? '.psc-pp-context-anchor' : '.psc-prompt-composer');
     if (this.openMenu === 'artifact') {
       this.artifactMenuIndex = Math.max(0, this.menuEntries.findIndex(e => this.isEntrySelected(e)));
       setTimeout(() => this.focusArtifactOption());
@@ -1464,7 +1513,7 @@ export class HomeComponent implements OnInit, AfterViewChecked, OnDestroy {
     const lc = this.workspaceLifecycle;
     // Only when the chat keeps its lifecycle context (the PM can remove it).
     const lifecycle = lc && this.attachments.some(a => a.kind === 'pdlc') ? this.lifecycles.summary(lc) : undefined;
-    const options = { artifactId: this.selectedArtifact, contextNames, lifecycle, workflowNote: this.workflowNote(), sharedWith: this.sharedWith };
+    const options = { artifactId: this.selectedArtifact, contextNames, lifecycle, workflowNote: this.workflowNote(), sharedWith: this.sharedWith, agentId: this.selectedAgentId ?? undefined };
 
     this.clearPrompt();
     this.refineUndo = null;
@@ -1567,6 +1616,7 @@ export class HomeComponent implements OnInit, AfterViewChecked, OnDestroy {
       this.newChatCollaborators = [];
       this.newChatTeamIds = [];
       this.selectedWorkflowId = conversation?.workflowId ?? null;
+      this.selectedAgentId = this.agentsEnabled ? conversation?.agentId ?? null : null;
       if (conversation) {
         this.selectedArtifact = conversation.artifactId;
         this.selectedContextIds = [...conversation.contextIds];
@@ -1598,6 +1648,18 @@ export class HomeComponent implements OnInit, AfterViewChecked, OnDestroy {
       if (ref) this.voiceMessage = `Grounded in ${this.memory.label(ref)} — describe what you need.`;
       this.focusPrompt();
       this.router.navigate([], { relativeTo: this.route, queryParams: { context: null }, queryParamsHandling: 'merge', replaceUrl: true });
+    }
+
+    // "Use in chat" from the Agent Catalog: select that agent for the new chat.
+    if (!conversation && state.agentId && this.agentsEnabled) {
+      const agent = getAgent(state.agentId);
+      if (agent) {
+        this.selectedAgentId = agent.name;
+        this.agentTrack = agent.track;
+        this.voiceMessage = `${agent.name} runs on your next message${this.agentDraftLabel ? ' and drafts a ' + this.agentDraftLabel : ''}. Describe what you need.`;
+        this.focusPrompt();
+      }
+      this.router.navigate([], { relativeTo: this.route, queryParams: { agent: null }, queryParamsHandling: 'merge', replaceUrl: true });
     }
 
     // Arriving with a prompt (e.g. "Iterate in chat" from the Repository): pre-fill it, ready to finish and send.
@@ -1669,13 +1731,13 @@ export class HomeComponent implements OnInit, AfterViewChecked, OnDestroy {
     if (!wasDocked && this.docked && !switched) this.focusPrompt();
   }
 
-  /** A project chat starts grounded in that project's Product Memory; a general chat starts with none. */
+  /**
+   * A new chat starts with no context selected: the PM picks what to ground it in from Add context
+   * (or "Use project knowledge"). Files they already picked stay.
+   */
   private resetContextSelection(): void {
-    this.selectedContextIds = this.memory.defaultsFor(this.selectedProjectId);
-    // Files you picked stay; everything else resets to the project's own context (set up in the New Project wizard).
-    const defaults = this.sources.defaultsFor(this.selectedProjectId);
-    const kept = this.attachments.filter(a => a.kind === 'file' && !a.id.startsWith('pfile-') && !defaults.some(d => d.id === a.id));
-    this.attachments = [...defaults, ...kept];
+    this.selectedContextIds = [];
+    this.attachments = this.attachments.filter(a => a.kind === 'file' && !a.id.startsWith('pfile-'));
   }
 
   /**

@@ -210,6 +210,8 @@ export interface Conversation {
   collaborators?: string[];
   /** Teams added to this chat (on top of the teams assigned to its project). */
   teamIds?: string[];
+  /** Agent from the Agent Catalog that runs on this chat's messages (e.g. "L0-vision-market-analyzer"). */
+  agentId?: string;
   messages: AiMessage[];
   createdAt: string;
   updatedAt: string;

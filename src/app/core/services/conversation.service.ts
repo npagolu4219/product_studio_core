@@ -5,6 +5,7 @@ import { AiMessage, Artifact, ContextAttachment, Conversation } from '../models/
 import { getArtifactLabel, isChatMode, toArtifactType } from '../constants/artifact-options';
 import { buildArtifactContent } from '../constants/artifact-content';
 import { ClarifyRequest, clarifyOf, clarifyQuestionsFor, clarifySummary } from '../constants/clarify-questions';
+import { AGENT_ARTIFACTS, AGENT_KINDS, AgentIndexEntry, agentPhase, getAgent, phaseLabel } from '../constants/agent-catalog';
 
 export interface SendMessageOptions {
   artifactId: string;
@@ -22,6 +23,8 @@ export interface SendMessageOptions {
   answerLines?: string[];
   /** Who the chat is shared with ("Checkout squad", "Abdul Sabir"); the first draft says who can see it. */
   sharedWith?: string[];
+  /** Agent from the Agent Catalog to run on this message ("L0-inception-epic-creator"). */
+  agentId?: string;
 }
 
 const STORAGE_KEY = 'psc.conversations.v1';
@@ -88,6 +91,7 @@ export class ConversationService {
       workflowId: options.workflowId,
       collaborators: options.collaborators?.length ? [...options.collaborators] : undefined,
       teamIds: options.teamIds?.length ? [...options.teamIds] : undefined,
+      agentId: options.agentId,
       messages: [],
       createdAt: now,
       updatedAt: now
@@ -115,6 +119,10 @@ export class ConversationService {
         answerLines: [`• Notes: ${text}`]
       };
     }
+
+    // The chat remembers its agent, so reopening it keeps the same agent selected.
+    const current = this.getConversation(conversationId);
+    if (current && (current.agentId ?? null) !== (options.agentId ?? null)) this.update(conversationId, c => ({ ...c, agentId: options.agentId }));
 
     this.appendMessage(conversationId, {
       id: `user-${Date.now()}`,
@@ -303,6 +311,10 @@ export class ConversationService {
       timestamp: now
     };
 
+    // An agent from the catalog runs the message: it drafts its document type, or returns its run plan.
+    const agent = getAgent(options.agentId);
+    if (agent) return this.agentReply(agent, conversation, prompt, options, previousArtifacts, isFirstReply, base);
+
     // Human in the loop: the first time a document type is requested in this chat, ask before drafting.
     const draftedType = previousArtifacts.some(a => a.type === toArtifactType(options.artifactId));
     if (!isChatMode(options.artifactId) && !options.skipClarify && !draftedType) {
@@ -361,6 +373,36 @@ export class ConversationService {
       ...base,
       content: `Here’s a new **${label.toLowerCase()}** draft built on what we’ve covered so far in this conversation.`,
       artifacts: [this.createArtifact(options.artifactId, 1, prompt, conversation.projectId, options.contextNames)]
+    };
+  }
+
+  /**
+   * A catalog agent answers. Agents whose output is a Product Studio document (PRD, epic, roadmap…) draft it
+   * straight away, as the agent defines it; every other agent replies with its run plan: what it will read,
+   * what it will produce and whether this chat already has the context it needs.
+   */
+  private agentReply(agent: AgentIndexEntry, conversation: Conversation, prompt: string, options: SendMessageOptions, previousArtifacts: Artifact[],
+    isFirstReply: boolean, base: Pick<AiMessage, 'id' | 'role' | 'agentName' | 'agentAvatar' | 'timestamp'>): AiMessage {
+    const kind = AGENT_KINDS[agent.kind].label;
+    const header = `**${agent.name}** · ${kind} · ${phaseLabel(agentPhase(agent))}`;
+    const agentBase = { ...base, agentName: agent.name, agentAvatar: '⚙' };
+    const n = options.contextNames.length;
+    const artifactId = AGENT_ARTIFACTS[agent.name];
+
+    if (artifactId) {
+      const draft = this.draftReply(conversation, options.draftPrompt ?? prompt, { ...options, artifactId, skipClarify: true }, previousArtifacts, isFirstReply, agentBase);
+      draft.content = `${header}\n${agent.summary}.\n\n${draft.content}`;
+      return draft;
+    }
+
+    const grounding = n
+      ? `**Using** the ${n} context item${n === 1 ? '' : 's'} in this chat as its inputs:\n${options.contextNames.slice(0, 4).map(c => `• ${c}`).join('\n')}${n > 4 ? `\n• …and ${n - 4} more` : ''}`
+      : 'This chat has no context yet. Add the inputs above with **Add context** (or **+**) so the agent works from your sources rather than the prompt alone.';
+    return {
+      ...agentBase,
+      content: `${header}\n${agent.summary}.\n\n**Run plan for** “${this.truncate(prompt.replace(/\s+/g, ' ').trim(), 90)}”\n\n` +
+        `**Reads:** ${agent.inputs}\n\n**Produces:** ${agent.outputs}\n\n${grounding}\n\n` +
+        `Its tools, knowledge bases and guardrails are listed in the **Agent Catalog**. Remove the agent from the prompt bar to go back to plain chat.`
     };
   }
 

@@ -56,6 +56,10 @@ export const PSC_ROUTES: Routes = [
         loadComponent: () => import('./core/pages/repository/repository.component').then(m => m.RepositoryComponent)
       },
       {
+        path: 'agents',
+        loadComponent: () => import('./core/pages/agents/agents.component').then(m => m.AgentsComponent)
+      },
+      {
         path: 'intelligence',
         loadComponent: () =>
           import('./core/pages/product-intelligence/product-intelligence.component').then(m => m.ProductIntelligenceComponent),
