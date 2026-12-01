@@ -1,0 +1,181 @@
+<div class="ag-page psc-animate-in">
+  <header class="ag-head">
+    <div>
+      <h1>Agent Catalog</h1>
+      <p>Every agent Product Studio can run: what it does, what it needs and what it produces. Pick one here, or from <strong>Agents</strong> in the prompt bar, to run it in a chat.</p>
+    </div>
+    <div class="ag-total"><b>{{ total }}</b><span>agents</span></div>
+  </header>
+
+  <div class="ag-toolbar">
+    <nav class="ag-tabs" role="tablist" aria-label="Agent tracks">
+      <button type="button" role="tab" class="ag-tab" *ngFor="let t of tracks" [class.on]="track === t.id" [attr.aria-selected]="track === t.id" (click)="setTrack(t.id)">
+        <lucide-icon [name]="t.icon" [size]="15"></lucide-icon>{{ t.label }}<span>{{ t.count }}</span>
+      </button>
+    </nav>
+    <div class="ag-search" *ngIf="track !== 'ops'">
+      <lucide-icon name="search" [size]="15"></lucide-icon>
+      <label class="ag-sr" for="ag-search">Search agents</label>
+      <input id="ag-search" type="search" [(ngModel)]="query" placeholder="Search by name, phase or role" autocomplete="off">
+    </div>
+  </div>
+
+  <ng-container *ngIf="track !== 'ops'; else opsEmpty">
+    <p class="ag-intro" *ngIf="trackInfo?.description" [innerHTML]="fmt(trackInfo!.description)"></p>
+    <p class="ag-callout" *ngIf="trackInfo?.callout" [innerHTML]="fmt(trackInfo!.callout)"></p>
+
+    <div class="ag-bar">
+      <div class="ag-view" role="group" aria-label="View">
+        <button type="button" [class.on]="view === 'flow'" [attr.aria-pressed]="view === 'flow'" (click)="view = 'flow'"><lucide-icon name="route" [size]="14"></lucide-icon>Phase flow</button>
+        <button type="button" [class.on]="view === 'catalog'" [attr.aria-pressed]="view === 'catalog'" (click)="view = 'catalog'"><lucide-icon name="layout-grid" [size]="14"></lucide-icon>Agents</button>
+      </div>
+      <div class="ag-kinds" role="group" aria-label="Filter by kind">
+        <button type="button" class="ag-kind-chip" *ngFor="let k of kindCounts" [class.on]="kindFilter === k.id" [attr.aria-pressed]="kindFilter === k.id"
+          [style.--k]="kinds[k.id].color" (click)="toggleKind(k.id)">
+          <i></i>{{ kinds[k.id].label }} <span>{{ k.count }}</span>
+        </button>
+      </div>
+    </div>
+
+    <p class="ag-empty" *ngIf="!groups.length">No agents match{{ query ? ' “' + query + '”' : '' }}{{ kindFilter ? ' in ' + kinds[kindFilter].label : '' }}.</p>
+
+    <!-- ── Phase flow: phase → purpose → agents → PM stage ─────────────── -->
+    <ng-container *ngIf="view === 'flow' && groups.length">
+      <div class="ag-flow-head" aria-hidden="true"><span>Phase</span><span>Purpose</span><span>Agents: kind and role</span><span>PM lifecycle stage</span></div>
+      <ng-container *ngFor="let g of groups; let first = first; trackBy: trackByPhase">
+        <div class="ag-arrow" *ngIf="!first" aria-hidden="true"><lucide-icon name="chevron-down" [size]="16"></lucide-icon></div>
+        <section class="ag-row" [style.--c]="stageOf(g.phase)?.color || g.phase.color || 'var(--psc-line)'">
+          <div class="ag-row-phase">
+            <b>{{ g.phase.number || g.phase.title }}</b>
+            <span *ngIf="g.phase.number">{{ g.phase.title }}</span>
+            <em *ngIf="g.phase.cadence">{{ g.phase.cadence }}</em>
+          </div>
+          <div class="ag-row-purpose">
+            <p *ngIf="g.phase.purpose">{{ g.phase.purpose }}</p>
+            <p class="ag-q" *ngIf="g.phase.question">{{ g.phase.question }}</p>
+            <p class="ag-muted" *ngIf="!g.phase.purpose && g.phase.notes.length" [innerHTML]="fmt(g.phase.notes[0].text.slice(0, 220) + '…')"></p>
+          </div>
+          <div class="ag-row-agents">
+            <button type="button" class="ag-mini" *ngFor="let a of g.agents; trackBy: trackByName" (click)="openAgent(a.name)" [title]="'Open ' + a.name">
+              <span class="ag-k" [style.background]="kinds[a.kind].color">{{ kinds[a.kind].label }}</span>
+              <span class="ag-mini-text"><code>{{ a.name }}</code> {{ a.summary }}</span>
+            </button>
+          </div>
+          <div class="ag-row-stage">
+            <ng-container *ngIf="stageOf(g.phase) as s; else noStage">
+              <b [style.background]="s.color">{{ s.label }}</b>
+              <span *ngIf="g.phase.pmMeaning">{{ g.phase.pmMeaning }}</span>
+            </ng-container>
+            <ng-template #noStage><span class="ag-muted">{{ track === 'pe' ? 'All stages' : '—' }}</span></ng-template>
+          </div>
+        </section>
+      </ng-container>
+      <p class="ag-loop" *ngIf="track === 'pe'">Phases 3 to 6 repeat every feature cycle (just-in-time elaboration). Phase 7.5 runs after the final PR of each piece of work merges. Phase 8 runs on a cadence (every 2 cycles) and at release.</p>
+    </ng-container>
+
+    <!-- ── Catalog: full agent cards grouped by phase ───────────────────── -->
+    <ng-container *ngIf="view === 'catalog'">
+      <section class="ag-group" *ngFor="let g of groups; trackBy: trackByPhase">
+        <header class="ag-group-head">
+          <span class="ag-pill" [style.background]="g.phase.color || 'var(--psc-primary)'">{{ g.phase.number || g.phase.title }}</span>
+          <h2>{{ g.phase.number ? g.phase.title : '' }}</h2>
+          <span class="ag-group-meta">{{ g.phase.cadence }}</span>
+          <span class="ag-stage" *ngIf="stageOf(g.phase) as s" [style.--s]="s.color">{{ s.label }}</span>
+        </header>
+        <details class="ag-note" *ngFor="let n of g.phase.notes">
+          <summary>{{ n.title || 'Why this phase exists' }}</summary>
+          <p [innerHTML]="fmt(n.text)"></p>
+        </details>
+
+        <article class="ag-card" *ngFor="let a of g.agents; trackBy: trackByName" [id]="domId(a.name)" [class.open]="expanded.has(a.name)">
+          <button type="button" class="ag-card-head" (click)="toggle(a.name)" [attr.aria-expanded]="expanded.has(a.name)" [attr.aria-controls]="domId(a.name) + '-body'">
+            <span class="ag-k-icon" [style.--k]="kinds[a.kind].color"><lucide-icon [name]="kinds[a.kind].icon" [size]="16"></lucide-icon></span>
+            <span class="ag-card-titles">
+              <span class="ag-name-row">
+                <code>{{ a.name }}</code>
+                <span class="ag-badge ag-badge--kind" [style.--k]="kinds[a.kind].color">{{ kinds[a.kind].label }}</span>
+                <span class="ag-badge ag-badge--new" *ngIf="a.isNew">New</span>
+                <span class="ag-badge" *ngIf="a.codeOnly">Code only</span>
+                <span class="ag-badge ag-badge--mod" *ngIf="a.reused" title="Also used on the legacy-modernisation track">Modernisation</span>
+                <span class="ag-badge ag-badge--amd" *ngIf="details[a.name]?.proposedAmendment">Proposed amendment</span>
+              </span>
+              <span class="ag-summary">{{ a.summary }}</span>
+            </span>
+            <lucide-icon class="ag-chev" name="chevron-down" [size]="16"></lucide-icon>
+          </button>
+
+          <div class="ag-card-body" *ngIf="expanded.has(a.name) && details[a.name] as d" [id]="domId(a.name) + '-body'">
+            <p class="ag-prev" *ngIf="d.was">Previously {{ d.was }}</p>
+            <p class="ag-desc" [innerHTML]="fmt(d.description)"></p>
+
+            <div class="ag-io">
+              <div class="ag-io-panel">
+                <h3>Inputs</h3>
+                <p [innerHTML]="fmt(d.inputs)"></p>
+                <ul class="ag-sources" *ngIf="d.sources.length">
+                  <li *ngFor="let s of d.sources"><b [style.color]="sourceKinds[s.kind].color">{{ sourceKinds[s.kind].label }}</b> <span [innerHTML]="fmt(s.text)"></span></li>
+                </ul>
+              </div>
+              <div class="ag-io-panel ag-io-panel--out">
+                <h3>Outputs</h3>
+                <p [innerHTML]="fmt(d.outputs)"></p>
+              </div>
+            </div>
+
+            <dl class="ag-tags">
+              <div><dt>Tools</dt><dd><code *ngFor="let t of d.tools">{{ t }}</code><span class="ag-muted" *ngIf="d.toolsNote || !d.tools.length">{{ d.toolsNote || 'None' }}</span></dd></div>
+              <div><dt>Knowledge bases</dt><dd><code *ngFor="let k of d.kbs">{{ k }}</code><span class="ag-muted" *ngIf="d.kbsNote || !d.kbs.length">{{ d.kbsNote || 'None' }}</span></dd></div>
+              <div><dt>Guardrails</dt><dd><code *ngFor="let gr of d.guardrails">{{ gr }}</code><span class="ag-muted" *ngIf="d.guardrailsNote || !d.guardrails.length">{{ d.guardrailsNote || 'None' }}</span></dd></div>
+              <div *ngIf="d.qualityGate"><dt>Quality gate</dt><dd [innerHTML]="fmt(d.qualityGate)"></dd></div>
+            </dl>
+
+            <p class="ag-gate" *ngIf="d.humanGate"><lucide-icon name="user" [size]="13"></lucide-icon><span><strong>Human gate:</strong> <span [innerHTML]="fmt(d.humanGate)"></span></span></p>
+
+            <div class="ag-mod" *ngIf="d.modernisation.length">
+              <h3>On the modernisation track</h3>
+              <div class="ag-mod-item" *ngFor="let m of d.modernisation">
+                <span class="ag-pill ag-pill--sm">{{ m.phase }}</span> <strong>{{ m.title }}</strong><em *ngIf="m.mode"> · {{ m.mode }}</em>
+                <p [innerHTML]="fmt(m.text)"></p>
+              </div>
+              <p class="ag-amd" *ngIf="d.proposedAmendment">Proposed amendment: this touches a shared component and is pending approval (Modernisation BOM, Appendix J).</p>
+              <p class="ag-amd" *ngIf="d.guardrailsAdded.length">Guardrails added on this track: <code *ngFor="let g2 of d.guardrailsAdded">{{ g2 }}</code></p>
+            </div>
+            <div class="ag-mod" *ngIf="d.alsoInvoked.length">
+              <h3>Also invoked in</h3>
+              <div class="ag-mod-item" *ngFor="let m of d.alsoInvoked">
+                <strong>{{ m.title }}</strong><em *ngIf="m.mode"> · {{ m.mode }}</em>
+                <p [innerHTML]="fmt(m.text)"></p>
+              </div>
+            </div>
+
+            <div class="ag-actions">
+              <span class="ag-muted" *ngIf="draftsLabel(a) as label">In chat, this agent drafts a {{ label }}.</span>
+              <button type="button" class="ag-btn ag-btn--primary" (click)="useInChat(a, $event)"><lucide-icon name="message-square-plus" [size]="15"></lucide-icon>Use in chat</button>
+            </div>
+          </div>
+        </article>
+      </section>
+    </ng-container>
+
+    <!-- ── Reference tables (tools, knowledge bases, guardrails, quality gates) ── -->
+    <section class="ag-tables" *ngIf="trackInfo?.tables?.length">
+      <details class="ag-table" *ngFor="let t of trackInfo!.tables">
+        <summary>{{ t.title }} <span>{{ t.rows.length }}</span></summary>
+        <div class="ag-table-wrap">
+          <table>
+            <thead><tr><th *ngFor="let h of t.head">{{ h }}</th></tr></thead>
+            <tbody><tr *ngFor="let r of t.rows"><td *ngFor="let c of r" [innerHTML]="fmt(c)"></td></tr></tbody>
+          </table>
+        </div>
+      </details>
+    </section>
+  </ng-container>
+
+  <ng-template #opsEmpty>
+    <div class="ag-ops">
+      <lucide-icon name="activity" [size]="28"></lucide-icon>
+      <h2>No operations agents yet</h2>
+      <p>This track is for live-service agents: monitoring, incident response, deployment and SRE. Agents will appear here once they're added to the catalog.</p>
+    </div>
+  </ng-template>
+</div>

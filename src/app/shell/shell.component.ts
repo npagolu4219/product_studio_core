@@ -13,6 +13,7 @@ import { ConversationService } from '../core/services/conversation.service';
 import { Conversation, Notification } from '../core/models/psc.models';
 import { ARTIFACT_OPTIONS, getArtifactLabel } from '../core/constants/artifact-options';
 import { CURRENT_USER } from '../core/constants/current-user';
+import { FEATURES } from '../core/constants/features';
 import { THEME_OPTIONS, ThemeMode, ThemeService } from '../core/services/theme.service';
 import { PmBuddyAlertsService } from '../core/features/pm-buddy/services/pm-buddy-alerts.service';
 import { ChatOrganizerService } from '../core/services/chat-organizer.service';
@@ -80,19 +81,21 @@ export class ShellComponent implements OnInit {
     this.appearanceOpen = true;
   }
   /** The four primary destinations, always visible in the nav. */
-  readonly mainNavItems: NavItem[] = [
+  /** Primary destinations, always visible in the nav. Hidden features (see FEATURES) are left out. */
+  readonly mainNavItems: NavItem[] = ([
     { route: 'home', label: 'Home', icon: 'house' },
-    { route: 'pm-buddy', label: 'PM Buddy', icon: 'bot' },
+    FEATURES.pmBuddy && { route: 'pm-buddy', label: 'PM Buddy', icon: 'bot' },
     { route: 'projects', label: 'Projects', icon: 'folder-open' },
     { route: 'teams', label: 'Teams', icon: 'users' },
-    { route: 'repository', label: 'Repository', icon: 'library' },
-    { route: 'intelligence', label: 'Product Intelligence', icon: 'brain-circuit' }
-  ];
-  /** Secondary destinations behind "More". */
-  readonly moreNavItems: NavItem[] = [
-    { route: 'jobs', label: 'Background Jobs', icon: 'timer' },
-    { route: 'analytics', label: 'Analytics', icon: 'bar-chart-3' }
-  ];
+    FEATURES.repository && { route: 'repository', label: 'Repository', icon: 'library' },
+    { route: 'intelligence', label: 'Product Intelligence', icon: 'brain-circuit' },
+    FEATURES.agentCatalog && { route: 'agents', label: 'Agent Catalog', icon: 'blocks' }
+  ] as (NavItem | false)[]).filter((i): i is NavItem => !!i);
+  /** Secondary destinations behind "More" (the More button is hidden when this is empty). */
+  readonly moreNavItems: NavItem[] = ([
+    FEATURES.backgroundJobs && { route: 'jobs', label: 'Background Jobs', icon: 'timer' },
+    FEATURES.analytics && { route: 'analytics', label: 'Analytics', icon: 'bar-chart-3' }
+  ] as (NavItem | false)[]).filter((i): i is NavItem => !!i);
   readonly navItems: NavItem[] = [...this.mainNavItems, ...this.moreNavItems];
   moreOpen = false;
 
@@ -358,7 +361,7 @@ export class ShellComponent implements OnInit {
       commands: ['/psc', n.route],
       group: 'Go to'
     }));
-    const buddy: CommandResult[] = [
+    const buddy: CommandResult[] = !FEATURES.pmBuddy ? [] : [
       ['', 'PM Buddy', 'Your personal AI PM assistant', 'bot'],
       ['tasks', 'PM Buddy · My Tasks', 'Tasks, follow-ups and reminders', 'list-checks'],
       ['meetings', 'PM Buddy · Meeting Memory', 'Summaries, decisions and actions', 'calendar'],

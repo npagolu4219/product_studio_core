@@ -230,6 +230,17 @@
           <button type="button" class="psc-grounded-more" *ngIf="groundedChips.length > 3" (click)="toggleMenu('context', $event)">+{{ groundedChips.length - 3 }} more</button>
         </div>
 
+        <!-- Agent from the Agent Catalog: runs on every message until removed -->
+        <div class="psc-agent-row" *ngIf="agentsEnabled && selectedAgent as ag">
+          <span class="psc-agent-chip" [style.--k]="agentKinds[ag.kind].color" [title]="ag.summary">
+            <lucide-icon [name]="agentKinds[ag.kind].icon" [size]="13"></lucide-icon>
+            <span class="psc-agent-chip-label">Agent</span>
+            <span class="psc-agent-chip-name">{{ ag.name }}</span>
+            <span class="psc-agent-chip-note" *ngIf="agentDraftLabel">drafts a {{ agentDraftLabel }}</span>
+            <button type="button" (click)="clearAgent()" [attr.aria-label]="'Remove agent ' + ag.name"><lucide-icon name="x" [size]="12"></lucide-icon></button>
+          </span>
+        </div>
+
         <div class="psc-prompt-controls">
           <div class="psc-prompt-selectors">
             <!-- Add: files, integrations, product modules, knowledge base -->
@@ -254,6 +265,13 @@
               [class.is-chat]="!activeWorkflow && isChatMode(selectedArtifact)"
               [attr.aria-label]="pickerCaption + ': ' + pickerValue" [attr.data-tip]="pickerCaption + ' · ' + pickerValue">
               <span class="psc-picker-icon"><lucide-icon [name]="pickerIcon" [size]="15"></lucide-icon></span>
+            </button>
+
+            <!-- Agents: run one agent from the Agent Catalog in this chat -->
+            <button type="button" class="psc-chip-btn psc-agent-btn" *ngIf="agentsEnabled" data-tour="pb-agents" [class.set]="selectedAgent" (click)="toggleMenu('agents', $event)"
+              aria-haspopup="dialog" [attr.aria-expanded]="openMenu === 'agents'" aria-controls="agents-menu"
+              [attr.aria-label]="selectedAgent ? 'Agent: ' + selectedAgent.name : 'Agents'" [attr.data-tip]="selectedAgent ? 'Agent · ' + selectedAgent.name : 'Agents'">
+              <lucide-icon name="bot" [size]="16"></lucide-icon>
             </button>
 
             <!-- Project (Home only): every chat belongs to one, so sending asks for it if none is picked -->
@@ -324,6 +342,34 @@
           <p class="psc-team-empty" *ngIf="!teamMembers.length">No people yet.</p>
           <p class="psc-team-empty" *ngIf="teamMembers.length && teamQuery && !shownMembers.length && !shownOtherTeams.length && !shownProjectTeams.length">No teams or people match “{{ teamQuery }}”.</p>
           <a class="psc-team-manage" routerLink="/psc/teams"><lucide-icon name="users" [size]="13"></lucide-icon>Manage teams and people</a>
+        </div>
+
+        <div class="psc-popover psc-popover--agents" id="agents-menu" [class.psc-popover--up]="popoverUp" [style.max-height.px]="popoverMaxHeight"
+          *ngIf="agentsEnabled && openMenu === 'agents'" role="dialog" aria-label="Agents">
+          <div class="psc-popover-title">Agents <span>run one from the catalog in this chat</span></div>
+          <div class="psc-team-search">
+            <lucide-icon name="search" [size]="13"></lucide-icon>
+            <input id="agent-search" type="search" [(ngModel)]="agentQuery" placeholder="Search all agents" autocomplete="off"
+              aria-label="Search agents" (keydown.escape)="$event.stopPropagation(); agentQuery ? agentQuery = '' : closeMenus()">
+          </div>
+          <div class="psc-agent-tracks" role="tablist" aria-label="Agent track" *ngIf="!agentQuery.trim()">
+            <button type="button" role="tab" *ngFor="let t of agentTracks" [class.on]="agentTrack === t.id" [attr.aria-selected]="agentTrack === t.id"
+              (click)="agentTrack = t.id">{{ t.short }} <span>{{ t.count }}</span></button>
+          </div>
+          <div class="psc-agent-list">
+            <ng-container *ngFor="let g of agentGroups">
+              <div class="psc-popover-divider" role="presentation">{{ phaseLabel(g.phase) }}</div>
+              <button type="button" class="psc-popover-option psc-agent-option" role="menuitemradio" *ngFor="let a of g.agents"
+                [attr.aria-checked]="a.name === selectedAgentId" [class.selected]="a.name === selectedAgentId" (click)="selectAgent(a.name)">
+                <span class="psc-agent-kind" [style.--k]="agentKinds[a.kind].color" [title]="agentKinds[a.kind].label"><lucide-icon [name]="agentKinds[a.kind].icon" [size]="14"></lucide-icon></span>
+                <span class="psc-popover-option-label">{{ a.name }}<small>{{ agentKinds[a.kind].label }} · {{ a.summary }}</small></span>
+                <lucide-icon *ngIf="a.name === selectedAgentId" class="psc-popover-check" name="check" [size]="15"></lucide-icon>
+              </button>
+            </ng-container>
+            <p class="psc-team-empty" *ngIf="!agentGroups.length">No agents match “{{ agentQuery }}”.</p>
+          </div>
+          <button type="button" class="psc-agent-clear" *ngIf="selectedAgent" (click)="clearAgent(); closeMenus()">Remove agent and use plain chat</button>
+          <a class="psc-team-manage" routerLink="/psc/agents"><lucide-icon name="blocks" [size]="13"></lucide-icon>Browse the Agent Catalog</a>
         </div>
 
         <div class="psc-popover psc-popover--project" id="project-menu" [class.psc-popover--up]="popoverUp" [style.max-height.px]="popoverMaxHeight" *ngIf="openMenu === 'project'" role="listbox" aria-label="Project">
