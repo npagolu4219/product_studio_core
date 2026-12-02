@@ -210,6 +210,10 @@ export interface Conversation {
   collaborators?: string[];
   /** Teams added to this chat (on top of the teams assigned to its project). */
   teamIds?: string[];
+  /** Project teams taken out of this chat (they're in every project chat by default). */
+  excludedTeamIds?: string[];
+  /** People removed from this chat although one of its teams includes them. */
+  excludedMembers?: string[];
   /** Agent from the Agent Catalog that runs on this chat's messages (e.g. "L0-vision-market-analyzer"). */
   agentId?: string;
   messages: AiMessage[];

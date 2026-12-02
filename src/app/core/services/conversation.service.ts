@@ -79,7 +79,7 @@ export class ConversationService {
   }
 
   /** Creates a new conversation from the first prompt and starts the AI reply. */
-  startConversation(prompt: string, options: SendMessageOptions & { contextIds: string[]; attachments?: ContextAttachment[]; projectId?: string; workflowId?: string; collaborators?: string[]; teamIds?: string[] }): Conversation {
+  startConversation(prompt: string, options: SendMessageOptions & { contextIds: string[]; attachments?: ContextAttachment[]; projectId?: string; workflowId?: string; collaborators?: string[]; teamIds?: string[]; excludedTeamIds?: string[]; excludedMembers?: string[] }): Conversation {
     const now = new Date().toISOString();
     const conversation: Conversation = {
       id: this.createId(),
@@ -91,6 +91,8 @@ export class ConversationService {
       workflowId: options.workflowId,
       collaborators: options.collaborators?.length ? [...options.collaborators] : undefined,
       teamIds: options.teamIds?.length ? [...options.teamIds] : undefined,
+      excludedTeamIds: options.excludedTeamIds?.length ? [...options.excludedTeamIds] : undefined,
+      excludedMembers: options.excludedMembers?.length ? [...options.excludedMembers] : undefined,
       agentId: options.agentId,
       messages: [],
       createdAt: now,
@@ -183,6 +185,15 @@ export class ConversationService {
   /** Teams added to this chat. */
   setTeams(id: string, teamIds: string[]): void {
     this.update(id, c => ({ ...c, teamIds: teamIds.length ? [...teamIds] : undefined }));
+  }
+
+  /** Project teams and team members taken out of this chat. */
+  setExclusions(id: string, excludedTeamIds: string[], excludedMembers: string[]): void {
+    this.update(id, c => ({
+      ...c,
+      excludedTeamIds: excludedTeamIds.length ? [...excludedTeamIds] : undefined,
+      excludedMembers: excludedMembers.length ? [...excludedMembers] : undefined
+    }));
   }
 
   /** People invited to collaborate on this chat. */

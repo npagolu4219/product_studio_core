@@ -228,13 +228,15 @@ export class HomeComponent implements OnInit, AfterViewChecked, OnDestroy {
   }
   private newChatCollaborators: string[] = [];
   private newChatTeamIds: string[] = [];
+  private newChatExcludedTeamIds: string[] = [];
+  private newChatExcludedMembers: string[] = [];
 
   /** People who can be invited individually (everyone but you), from the Teams page. */
   get teamMembers(): TeamMember[] {
     return this.teamsSvc.members().filter(m => m.name !== CURRENT_USER.name);
   }
 
-  /** Teams assigned to this project: they're always part of its chats. */
+  /** Teams assigned to this project: they join its chats by default and can be removed from a single chat. */
   get projectTeams(): Team[] {
     return this.teamsSvc.teamsForProject(this.workspaceProject?.id);
   }
@@ -248,46 +250,85 @@ export class HomeComponent implements OnInit, AfterViewChecked, OnDestroy {
     return this.activeConversation ? this.activeConversation.teamIds ?? [] : this.newChatTeamIds;
   }
 
-  isTeamOn(t: Team): boolean {
-    return this.projectTeams.some(p => p.id === t.id) || this.chatTeamIds.includes(t.id);
+  private get excludedTeamIds(): string[] {
+    return this.activeConversation ? this.activeConversation.excludedTeamIds ?? [] : this.newChatExcludedTeamIds;
   }
 
-  /** Add or remove a team for this chat (project teams are fixed; change them on the Teams page). */
+  private get excludedMembers(): string[] {
+    return this.activeConversation ? this.activeConversation.excludedMembers ?? [] : this.newChatExcludedMembers;
+  }
+
+  isProjectTeam(t: Team): boolean {
+    return this.projectTeams.some(p => p.id === t.id);
+  }
+
+  isTeamOn(t: Team): boolean {
+    return this.isProjectTeam(t) ? !this.excludedTeamIds.includes(t.id) : this.chatTeamIds.includes(t.id);
+  }
+
+  /** Add or remove a team for this chat. Removing a project team only affects this chat. */
   toggleTeam(t: Team): void {
-    if (this.projectTeams.some(p => p.id === t.id)) return;
-    const on = this.chatTeamIds.includes(t.id);
-    const next = on ? this.chatTeamIds.filter(id => id !== t.id) : [...this.chatTeamIds, t.id];
+    const on = this.isTeamOn(t);
+    let teamIds = this.chatTeamIds;
+    let excluded = this.excludedTeamIds;
+    if (this.isProjectTeam(t)) excluded = on ? [...excluded, t.id] : excluded.filter(id => id !== t.id);
+    else teamIds = on ? teamIds.filter(id => id !== t.id) : [...teamIds, t.id];
+    // Adding a team back brings back everyone in it.
+    const members = on ? this.excludedMembers : this.excludedMembers.filter(n => !t.memberIds.some(id => this.teamsSvc.member(id)?.name === n));
+    this.saveMembership(teamIds, excluded, members, this.collaborators);
     if (this.activeConversation) {
-      this.conversations.setTeams(this.activeConversation.id, next);
       this.conversations.addMembershipEvent(this.activeConversation.id, t.name, !on, `${t.memberIds.length} ${t.memberIds.length === 1 ? 'person' : 'people'}`);
       this.shouldScroll = true;
-    } else {
-      this.newChatTeamIds = next;
     }
     this.voiceMessage = on ? `${t.name} was removed from this chat.` : `${t.name} (${t.memberIds.length} ${t.memberIds.length === 1 ? 'person' : 'people'}) can now see and contribute to this chat.`;
   }
 
-  /** Teams in this chat: the project's plus any added to the chat. */
+  /** Teams in this chat: the project's (unless removed) plus any added to the chat. */
   get activeTeams(): Team[] {
     return this.teamsSvc.teams().filter(t => this.isTeamOn(t));
   }
 
-  /** The team a person joins this chat through, if any. */
+  /** The team a person joins this chat through, if any (and they haven't been removed individually). */
   viaTeam(m: TeamMember): Team | undefined {
+    if (this.excludedMembers.includes(m.name)) return undefined;
     return this.activeTeams.find(t => t.memberIds.includes(m.id));
+  }
+
+  isInChat(m: TeamMember): boolean {
+    return !!this.viaTeam(m) || this.isCollaborator(m.name);
   }
 
   /** Everyone collaborating on this chat (teams + individuals), without you. */
   get participants(): TeamMember[] {
-    const ids = new Set(this.activeTeams.flatMap(t => t.memberIds));
-    return this.teamMembers.filter(m => ids.has(m.id) || this.isCollaborator(m.name));
+    return this.teamMembers.filter(m => this.isInChat(m));
   }
 
   /** Teams, then people not already in through a team: what the AI says the chat is shared with. */
   get sharedWith(): string[] {
-    const viaTeams = new Set(this.activeTeams.flatMap(t => t.memberIds));
-    const individuals = this.teamMembers.filter(m => this.isCollaborator(m.name) && !viaTeams.has(m.id)).map(m => m.name);
+    const individuals = this.teamMembers.filter(m => this.isCollaborator(m.name) && !this.viaTeam(m)).map(m => m.name);
     return [...this.activeTeams.map(t => t.name), ...individuals];
+  }
+
+  /** Writes the chat's membership: to the conversation once it exists, otherwise to the new-chat draft. */
+  private saveMembership(teamIds: string[], excludedTeamIds: string[], excludedMembers: string[], collaborators: string[]): void {
+    if (this.activeConversation) {
+      const id = this.activeConversation.id;
+      this.conversations.setTeams(id, teamIds);
+      this.conversations.setExclusions(id, excludedTeamIds, excludedMembers);
+      this.conversations.setCollaborators(id, collaborators);
+    } else {
+      this.newChatTeamIds = teamIds;
+      this.newChatExcludedTeamIds = excludedTeamIds;
+      this.newChatExcludedMembers = excludedMembers;
+      this.newChatCollaborators = collaborators;
+    }
+  }
+
+  private resetNewChatMembership(): void {
+    this.newChatCollaborators = [];
+    this.newChatTeamIds = [];
+    this.newChatExcludedTeamIds = [];
+    this.newChatExcludedMembers = [];
   }
 
   /** Search in the Team Collaboration popover (shown once there are more than 6 people). */
@@ -312,7 +353,7 @@ export class HomeComponent implements OnInit, AfterViewChecked, OnDestroy {
 
   /** People: those already in the chat first, then everyone else (A–Z), filtered by the search. */
   get shownMembers(): TeamMember[] {
-    const inChat = (m: TeamMember) => !!this.viaTeam(m) || this.isCollaborator(m.name);
+    const inChat = (m: TeamMember) => this.isInChat(m);
     return this.teamMembers
       .filter(m => this.matchesTeamQuery(m.name, m.role, ...(m.skills ?? [])))
       .sort((a, b) => Number(inChat(b)) - Number(inChat(a)) || a.name.localeCompare(b.name));
@@ -331,17 +372,26 @@ export class HomeComponent implements OnInit, AfterViewChecked, OnDestroy {
     return this.collaborators.includes(name);
   }
 
+  /** Add or remove one person. Someone in through a team is removed from this chat only (the team stays). */
   toggleCollaborator(name: string): void {
-    const next = this.isCollaborator(name) ? this.collaborators.filter(n => n !== name) : [...this.collaborators, name];
-    if (this.activeConversation) {
-      this.conversations.setCollaborators(this.activeConversation.id, next);
-      this.conversations.addMembershipEvent(this.activeConversation.id, name, next.includes(name));
-      this.shouldScroll = true;
-    } else {
-      this.newChatCollaborators = next;
+    const member = this.teamMembers.find(m => m.name === name);
+    const inChat = member ? this.isInChat(member) : this.isCollaborator(name);
+    const viaTeam = !!member && this.activeTeams.some(t => t.memberIds.includes(member.id));
+    let collaborators = this.collaborators.filter(n => n !== name);
+    let excluded = this.excludedMembers.filter(n => n !== name);
+    if (inChat) {
+      if (viaTeam) excluded = [...excluded, name];
+    } else if (!viaTeam) {
+      collaborators = [...collaborators, name];
     }
-    this.voiceMessage = next.includes(name) ? `${name} can now see and contribute to this chat.` : `${name} was removed from this chat.`;
+    this.saveMembership(this.chatTeamIds, this.excludedTeamIds, excluded, collaborators);
+    if (this.activeConversation) {
+      this.conversations.addMembershipEvent(this.activeConversation.id, name, !inChat);
+      this.shouldScroll = true;
+    }
+    this.voiceMessage = inChat ? `${name} was removed from this chat.` : `${name} can now see and contribute to this chat.`;
   }
+
   readonly isChatMode = isChatMode;
   readonly getArtifactIconName = getArtifactIconName;
   readonly getArtifactLabel = getArtifactLabel;
@@ -1548,10 +1598,11 @@ export class HomeComponent implements OnInit, AfterViewChecked, OnDestroy {
       projectId: this.selectedProjectId ?? undefined,
       workflowId: this.selectedWorkflowId ?? undefined,
       collaborators: this.newChatCollaborators,
-      teamIds: this.newChatTeamIds
+      teamIds: this.newChatTeamIds,
+      excludedTeamIds: this.newChatExcludedTeamIds,
+      excludedMembers: this.newChatExcludedMembers
     });
-    this.newChatCollaborators = [];
-    this.newChatTeamIds = [];
+    this.resetNewChatMembership();
     this.router.navigate(['/psc', 'home', conversation.artifactId, conversation.id]);
   }
 
@@ -1628,8 +1679,7 @@ export class HomeComponent implements OnInit, AfterViewChecked, OnDestroy {
       this.refineUndo = null;
       this.autoResizePrompt();
       this.voiceMessage = '';
-      this.newChatCollaborators = [];
-      this.newChatTeamIds = [];
+      this.resetNewChatMembership();
       this.selectedWorkflowId = conversation?.workflowId ?? null;
       this.selectedAgentId = this.agentsEnabled ? conversation?.agentId ?? null : null;
       if (conversation) {
@@ -1642,7 +1692,7 @@ export class HomeComponent implements OnInit, AfterViewChecked, OnDestroy {
       }
     } else if (!conversation) {
       this.applyNewChatSelection(artifactId);
-      if (projectChanged) { this.resetContextSelection(); this.newChatCollaborators = []; this.newChatTeamIds = []; }
+      if (projectChanged) { this.resetContextSelection(); this.resetNewChatMembership(); }
     } else if (projectChanged) {
       // The open chat was moved into (or out of) a project: pick up its new context.
       this.selectedContextIds = [...conversation.contextIds];
