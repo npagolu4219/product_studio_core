@@ -315,11 +315,13 @@
 
           <ng-container *ngIf="shownProjectTeams.length">
             <div class="psc-popover-divider" role="presentation">On {{ workspaceProject?.name }}</div>
-            <div class="psc-popover-option psc-team-locked" *ngFor="let t of shownProjectTeams; trackBy: trackById" title="Assigned to this project. Change it on the Teams page.">
+            <button type="button" class="psc-popover-option" role="menuitemcheckbox" *ngFor="let t of shownProjectTeams; trackBy: trackById"
+              [attr.aria-checked]="isTeamOn(t)" [class.selected]="isTeamOn(t)" (click)="toggleTeam(t)"
+              [title]="isTeamOn(t) ? 'Remove ' + t.name + ' from this chat (it stays on the project)' : 'Add ' + t.name + ' back to this chat'">
               <span class="psc-team-av psc-team-av--lg psc-team-av--team">{{ initials(t.name) }}</span>
-              <span class="psc-popover-option-label">{{ t.name }}<small>{{ t.memberIds.length }} {{ t.memberIds.length === 1 ? 'person' : 'people' }} · always in this project's chats</small></span>
-              <lucide-icon class="psc-popover-check" name="check" [size]="15"></lucide-icon>
-            </div>
+              <span class="psc-popover-option-label">{{ t.name }}<small>{{ t.memberIds.length }} {{ t.memberIds.length === 1 ? 'person' : 'people' }} · {{ isTeamOn(t) ? 'project team' : 'removed from this chat' }}</small></span>
+              <lucide-icon *ngIf="isTeamOn(t)" class="psc-popover-check" name="check" [size]="15"></lucide-icon>
+            </button>
           </ng-container>
 
           <ng-container *ngIf="shownOtherTeams.length">
@@ -334,11 +336,11 @@
 
           <div class="psc-popover-divider" role="presentation" *ngIf="shownMembers.length">People</div>
           <button type="button" class="psc-popover-option" role="menuitemcheckbox" *ngFor="let m of shownMembers; trackBy: trackById"
-            [attr.aria-checked]="!!viaTeam(m) || isCollaborator(m.name)" [class.selected]="!!viaTeam(m) || isCollaborator(m.name)"
-            [disabled]="!!viaTeam(m)" [title]="viaTeam(m) ? 'In this chat through ' + viaTeam(m)!.name + '. Remove the team to remove them.' : ''" (click)="toggleCollaborator(m.name)">
+            [attr.aria-checked]="isInChat(m)" [class.selected]="isInChat(m)"
+            [title]="viaTeam(m) ? 'In this chat through ' + viaTeam(m)!.name + '. Select to remove just this person.' : ''" (click)="toggleCollaborator(m.name)">
             <span class="psc-team-av psc-team-av--lg">{{ m.avatar }}</span>
             <span class="psc-popover-option-label">{{ m.name }}<small>{{ m.role }} · {{ viaTeam(m) ? 'via ' + viaTeam(m)!.name : isCollaborator(m.name) ? 'Invited' : m.availability + '% available' }}</small></span>
-            <lucide-icon *ngIf="viaTeam(m) || isCollaborator(m.name)" class="psc-popover-check" name="check" [size]="15"></lucide-icon>
+            <lucide-icon *ngIf="isInChat(m)" class="psc-popover-check" name="check" [size]="15"></lucide-icon>
           </button>
           <p class="psc-team-empty" *ngIf="!teamMembers.length">No people yet.</p>
           <p class="psc-team-empty" *ngIf="teamMembers.length && teamQuery && !shownMembers.length && !shownOtherTeams.length && !shownProjectTeams.length">No teams or people match “{{ teamQuery }}”.</p>
