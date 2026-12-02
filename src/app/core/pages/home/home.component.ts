@@ -5,6 +5,7 @@ import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { combineLatest, map, of, switchMap } from 'rxjs';
 import { LucideAngularModule } from 'lucide-angular';
+import { ToolLogoComponent } from '../../components/tool-logo/tool-logo.component';
 import { PscMockDataService } from '../../services/psc-mock-data.service';
 import { ConversationService } from '../../services/conversation.service';
 import { AiMessage, Artifact, Conversation, PdlcPhaseId, Project, ProjectLifecycle, Team, TeamMember } from '../../models/psc.models';
@@ -75,7 +76,8 @@ interface RouteState {
     LucideAngularModule,
     RouterLink,
     ArtifactCanvasComponent,
-    ArtifactToolbarComponent
+    ArtifactToolbarComponent,
+    ToolLogoComponent
   ],
   templateUrl: './home.component.html',
   styleUrls: ['./home.component.scss', './home-project-workspace.scss', './home-prompt-bar.scss', './home-landing.scss', '../../styles-shared/project-cards.scss', './home-clarify.scss']
@@ -1060,6 +1062,19 @@ export class HomeComponent implements OnInit, AfterViewChecked, OnDestroy {
     const list = this.landingSource.filter(p =>
       (!q || p.name.toLowerCase().includes(q) || p.description?.toLowerCase().includes(q) || p.tags.some(t => t.toLowerCase().includes(q))));
     return list.sort((a, b) => this.lastActive(b).localeCompare(this.lastActive(a)));
+  }
+
+  /** Landing shows six cards (New project + the 5 most recent projects); "View all" expands the rest in place. */
+  readonly landingLimit = 5;
+  landingShowAll = false;
+
+  get visibleLandingProjects(): Project[] {
+    const list = this.landingProjects;
+    return this.landingShowAll || this.landingQuery.trim() ? list : list.slice(0, this.landingLimit);
+  }
+
+  get landingHiddenCount(): number {
+    return this.landingQuery.trim() ? 0 : Math.max(0, this.landingProjects.length - this.landingLimit);
   }
 
   /** Lifecycle phase shown on a landing card (same as the Projects page). */

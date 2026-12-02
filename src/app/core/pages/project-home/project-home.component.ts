@@ -3,6 +3,7 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
 import { LucideAngularModule } from 'lucide-angular';
+import { ToolLogoComponent } from '../../components/tool-logo/tool-logo.component';
 import { ConversationService } from '../../services/conversation.service';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { PscMockDataService } from '../../services/psc-mock-data.service';
@@ -52,7 +53,7 @@ interface NewProjectForm {
 @Component({
   selector: 'app-psc-project-home',
   standalone: true,
-  imports: [CommonModule, FormsModule, LucideAngularModule],
+  imports: [CommonModule, FormsModule, LucideAngularModule, ToolLogoComponent],
   templateUrl: './project-home.component.html',
   styleUrls: ['./project-home.component.scss', '../../styles-shared/project-cards.scss']
 })

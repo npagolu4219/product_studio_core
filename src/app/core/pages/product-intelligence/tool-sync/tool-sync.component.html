@@ -24,6 +24,10 @@
       <div class="pi-kpi-label">Connected Tools</div>
     </div>
     <div class="pi-kpi">
+      <div class="pi-kpi-val">{{ autoUpdateCount }}</div>
+      <div class="pi-kpi-label">Auto-updating</div>
+    </div>
+    <div class="pi-kpi">
       <div class="pi-kpi-val" style="color:#DC2626">{{ errorCount }}</div>
       <div class="pi-kpi-label">Sync Errors</div>
     </div>
@@ -56,9 +60,7 @@
     <div class="sync-integrations-grid">
       <div class="sync-int-card" *ngFor="let i of integrations" [class.sync-int-card--error]="i.status === 'error'">
         <div class="sync-int-header">
-          <div class="sync-int-icon-wrap" [style.background]="toolColor(i.name) + '15'" [style.color]="toolColor(i.name)">
-            <lucide-icon [name]="toolIcon(i.type)" [size]="22"></lucide-icon>
-          </div>
+          <app-tool-logo class="sync-int-logo" [type]="i.type" [size]="44" [title]="false"></app-tool-logo>
           <div class="sync-int-info">
             <div class="sync-int-name">{{ i.name }}</div>
             <div class="sync-int-projects">{{ i.projectCount }} project{{ i.projectCount !== 1 ? 's' : '' }}</div>
@@ -80,6 +82,18 @@
           <div class="sync-int-mappings" *ngIf="i.fieldMappings.length > 0">
             <span>{{ i.fieldMappings.length }} field mapping{{ i.fieldMappings.length !== 1 ? 's' : '' }}</span>
           </div>
+        </div>
+        <!-- Auto-update: when off, the tool only syncs on Sync Now -->
+        <div class="sync-auto" [class.sync-auto--off]="!isAutoUpdate(i)">
+          <div class="sync-auto-text">
+            <label class="sync-auto-label" [for]="'auto-' + i.id">Auto-update</label>
+            <span class="sync-auto-hint">{{ i.status === 'disconnected' ? 'Connect the tool to turn on updates' : isAutoUpdate(i) ? 'Changes sync automatically' : 'Paused · syncs only on Sync Now' }}</span>
+          </div>
+          <button type="button" role="switch" class="sync-switch" [id]="'auto-' + i.id" [attr.aria-checked]="isAutoUpdate(i)"
+            [disabled]="i.status === 'disconnected'" (click)="toggleAutoUpdate(i)"
+            [attr.aria-label]="'Auto-update ' + i.name">
+            <span class="sync-switch-knob"></span>
+          </button>
         </div>
         <div class="sync-int-actions">
           <button class="pi-btn pi-btn-ghost pi-btn-sm" (click)="triggerSync(i.id)" [disabled]="syncingId === i.id || i.status === 'disconnected'">
@@ -181,7 +195,7 @@
             class="connect-tool-type-btn"
             [class.active]="connectForm.type === t.value"
             (click)="connectForm.type = t.value; connectForm.name = t.label">
-            <lucide-icon [name]="toolIcon(t.value)" [size]="14"></lucide-icon>
+            <app-tool-logo [type]="t.value" [size]="16" [framed]="false" [title]="false"></app-tool-logo>
             {{ t.label }}
           </button>
         </div>

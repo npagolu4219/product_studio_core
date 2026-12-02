@@ -5,6 +5,10 @@ import { LucideAngularModule } from 'lucide-angular';
 import { PscMockDataService } from '../../../services/psc-mock-data.service';
 import { Integration } from '../../../models/psc.models';
 import { dt } from '../../../utils/date-utils';
+import { ToolLogoComponent } from '../../../components/tool-logo/tool-logo.component';
+
+/** Which tools update automatically, by integration id. Missing = on (for connected tools). */
+const AUTO_UPDATE_KEY = 'psc.tool-sync.auto-update.v1';
 
 interface ConnectToolForm {
   name: string;
@@ -37,7 +41,7 @@ interface FieldMapping {
 @Component({
   selector: 'app-psc-tool-sync',
   standalone: true,
-  imports: [CommonModule, FormsModule, LucideAngularModule],
+  imports: [CommonModule, FormsModule, LucideAngularModule, ToolLogoComponent],
   templateUrl: './tool-sync.component.html',
   styleUrl: './tool-sync.component.scss',
 })
@@ -71,6 +75,9 @@ export class ToolSyncComponent implements OnInit {
   ];
 
   filterTool = '';
+
+  /** Auto-update switch per tool: when off, the tool only syncs when someone selects Sync Now. */
+  private autoUpdate: Record<string, boolean> = this.loadAutoUpdate();
 
   showConnectModal = false;
   connecting = false;
@@ -144,6 +151,23 @@ export class ToolSyncComponent implements OnInit {
       this.syncingId = null;
       this.cdr.detectChanges();
     }, 1800);
+  }
+
+  /** A disconnected tool can't update, so its switch shows off and is disabled. */
+  isAutoUpdate(i: Integration): boolean {
+    return i.status !== 'disconnected' && this.autoUpdate[i.id] !== false;
+  }
+
+  toggleAutoUpdate(i: Integration): void {
+    if (i.status === 'disconnected') return;
+    this.autoUpdate = { ...this.autoUpdate, [i.id]: !this.isAutoUpdate(i) };
+    try { localStorage.setItem(AUTO_UPDATE_KEY, JSON.stringify(this.autoUpdate)); } catch { /* keep in memory */ }
+  }
+
+  get autoUpdateCount(): number { return this.integrations.filter(i => this.isAutoUpdate(i)).length; }
+
+  private loadAutoUpdate(): Record<string, boolean> {
+    try { return JSON.parse(localStorage.getItem(AUTO_UPDATE_KEY) || '{}') ?? {}; } catch { return {}; }
   }
 
   statusIcon(s: string): string {

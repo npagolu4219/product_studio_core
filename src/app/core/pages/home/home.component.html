@@ -18,7 +18,8 @@
       </header>
 
       <!-- Project workspace header: project name, this chat, what to create; tabs underneath -->
-      <header class="psc-pw-head" *ngIf="projectMode && workspaceProject as wp">
+      <!-- Hidden on a new chat: the landing shows only the project avatar and prompt -->
+      <header class="psc-pw-head" *ngIf="projectMode && activeConversation && workspaceProject as wp">
         <button type="button" class="psc-pp-icon psc-pw-panel-btn" (click)="leaveProject()" aria-label="Back to all projects" title="All projects">
           <lucide-icon name="arrow-left" [size]="17"></lucide-icon>
         </button>
@@ -442,14 +443,17 @@
             <strong>New project</strong>
             <span>Start with a title and description</span>
           </button>
-          <article class="psc-l-card" role="listitem" [attr.data-tour]="i === 0 ? 'landing-project' : null" *ngFor="let p of landingProjects; let i = index; trackBy: trackById"
+          <article class="psc-l-card" role="listitem" [attr.data-tour]="i === 0 ? 'landing-project' : null" *ngFor="let p of visibleLandingProjects; let i = index; trackBy: trackById"
             [style.animation-delay]="(i * 0.04) + 's'">
             <button type="button" class="psc-l-card-main" (click)="openProject(p)"
               [attr.aria-label]="'Open ' + p.name">
               <span class="psc-l-card-top">
                 <span class="psc-l-av" [style.background]="projectGradient(p.id, i)">{{ initials(p.name) }}</span>
-                <span class="psc-l-meta" *ngIf="projectPhase(p) || p.team.length">
-                  <span class="psc-l-phase" *ngIf="projectPhase(p) as ph"><lucide-icon name="route" [size]="12"></lucide-icon>{{ ph }}</span>
+                <span class="psc-l-meta" *ngIf="p.integrations.length || p.team.length">
+                  <span class="psc-l-tools" *ngIf="p.integrations.length" [attr.aria-label]="'Integrated tools: ' + p.integrations.join(', ')">
+                    <app-tool-logo *ngFor="let t of p.integrations.slice(0, 4)" [type]="t" [size]="24"></app-tool-logo>
+                    <span class="psc-l-team-more" *ngIf="p.integrations.length > 4">+{{ p.integrations.length - 4 }}</span>
+                  </span>
                   <span class="psc-l-team" *ngIf="p.team.length" [attr.aria-label]="p.team.length + ' members'">
                     <span class="psc-l-team-av" *ngFor="let m of p.team.slice(0, 4)" [title]="m">{{ initials(m) }}</span>
                     <span class="psc-l-team-more" *ngIf="p.team.length > 4">+{{ p.team.length - 4 }}</span>
@@ -460,6 +464,17 @@
               <span class="psc-l-desc">{{ p.description || 'No description yet.' }}</span>
             </button>
           </article>
+        </div>
+
+        <!-- More than six cards: expand the rest in place -->
+        <div class="psc-l-more" *ngIf="hasProjects && landingHiddenCount > 0">
+          <span class="psc-l-more-line" aria-hidden="true"></span>
+          <button type="button" class="psc-l-more-btn" (click)="landingShowAll = !landingShowAll" [attr.aria-expanded]="landingShowAll">
+            <ng-container *ngIf="!landingShowAll">View all projects <span class="psc-l-more-count">+{{ landingHiddenCount }}</span></ng-container>
+            <ng-container *ngIf="landingShowAll">Show fewer</ng-container>
+            <lucide-icon [name]="landingShowAll ? 'chevron-up' : 'chevron-down'" [size]="15"></lucide-icon>
+          </button>
+          <span class="psc-l-more-line" aria-hidden="true"></span>
         </div>
 
         <ng-template #noMatch>
