@@ -28,8 +28,11 @@
         <button type="button" class="psc-l-card-main" (click)="openProject(p)" [attr.aria-label]="'Open ' + p.name">
           <span class="psc-l-card-top">
             <span class="psc-l-av" [style.background]="getGradient(p.id, i)">{{ initials(p.name) }}</span>
-            <span class="psc-l-meta" *ngIf="phaseOf(p) || p.team.length">
-              <span class="psc-l-phase" *ngIf="phaseOf(p) as ph"><lucide-icon name="route" [size]="12"></lucide-icon>{{ ph }}</span>
+            <span class="psc-l-meta" *ngIf="p.integrations.length || p.team.length">
+              <span class="psc-l-tools" *ngIf="p.integrations.length" [attr.aria-label]="'Integrated tools: ' + p.integrations.join(', ')">
+                <app-tool-logo *ngFor="let t of p.integrations.slice(0, 4)" [type]="t" [size]="24"></app-tool-logo>
+                <span class="psc-l-team-more" *ngIf="p.integrations.length > 4">+{{ p.integrations.length - 4 }}</span>
+              </span>
               <span class="psc-l-team" *ngIf="p.team.length" [attr.aria-label]="p.team.length + ' members'">
                 <span class="psc-l-team-av" *ngFor="let m of p.team.slice(0, 4)" [title]="m">{{ initials(m) }}</span>
                 <span class="psc-l-team-more" *ngIf="p.team.length > 4">+{{ p.team.length - 4 }}</span>

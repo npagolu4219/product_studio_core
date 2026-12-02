@@ -196,6 +196,10 @@
   }
 }
 .psc-l-team { display: inline-flex; align-items: center; }
+// Integrated tools: small overlapping logo tiles, like the team avatars
+.psc-l-tools { display: inline-flex; align-items: center; }
+.psc-l-tools > * + * { margin-left: -5px; }
+.psc-l-tools app-tool-logo { border-radius: 50%; box-shadow: 0 0 0 2px var(--psc-surface-raised); }
 .psc-l-team-av, .psc-l-team-more {
   display: grid;
   place-items: center;
@@ -209,6 +213,43 @@
 .psc-l-team-av { color: var(--psc-primary-dark); background: rgb(var(--psc-primary-rgb) / .14); }
 .psc-l-team-more { color: var(--psc-text-subtle); background: var(--psc-bg); }
 .psc-l-team > * + * { margin-left: -7px; }
+
+// ── View all / Show fewer (Home landing) ──────────────────────────────────
+.psc-l-more { display: flex; align-items: center; gap: 14px; margin-top: 18px; }
+.psc-l-more-line { flex: 1; height: 1px; background: var(--psc-line); }
+.psc-l-more-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 8px 0 16px;
+  border-radius: 999px;
+  border: 1px solid var(--psc-line);
+  background: var(--psc-surface-raised);
+  color: var(--psc-text-body);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 1px 2px rgb(0 0 0 / .04);
+  transition: border-color .15s ease, color .15s ease, box-shadow .15s ease, transform .15s ease;
+  &:hover { border-color: rgb(var(--psc-primary-rgb) / .4); color: var(--psc-primary-dark); box-shadow: 0 4px 12px rgb(var(--psc-primary-rgb) / .12); transform: translateY(-1px); }
+  &:focus-visible { outline: 2px solid var(--psc-primary); outline-offset: 2px; }
+  &[aria-expanded="true"] { padding: 0 12px 0 16px; }
+}
+.psc-l-more-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 26px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: rgb(var(--psc-primary-rgb) / .12);
+  color: var(--psc-primary-dark);
+  font-size: 11.5px;
+  font-weight: 700;
+}
+@media (prefers-reduced-motion: reduce) { .psc-l-more-btn { transition: none; &:hover { transform: none; } } }
 
 // ── Empty state ────────────────────────────────────────────────────────────
 .psc-l-empty {
