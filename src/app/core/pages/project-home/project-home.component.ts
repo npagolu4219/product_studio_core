@@ -463,13 +463,12 @@ export class ProjectHomeComponent implements OnInit, OnDestroy {
     this.openCreated(false);
   }
 
-  /** Home, scoped to the new project. After setup, the prompt is pre-filled to draft the starting phase's first deliverable. */
-  private openCreated(kickoff: boolean): void {
+  /** Into the new project: a new chat opens in Guided mode, where the AI asks questions to learn the project. */
+  private openCreated(_kickoff: boolean): void {
     const p = this.created;
     this.closeModal();
     if (!p) return;
-    const first = this.firstDeliverable.artifactId;
-    this.router.navigate(['/psc', 'home', ...(kickoff ? [first] : [])], { queryParams: { project: p.id, ...(kickoff ? { kickoff: 1 } : {}) } });
+    this.router.navigate(['/psc', 'home'], { queryParams: { project: p.id, guided: 1 } });
   }
 
   /** The first chat drafts the starting phase's first AI deliverable (e.g. Discover → market research, Define → goals). */

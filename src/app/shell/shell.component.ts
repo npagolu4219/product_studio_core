@@ -4,6 +4,8 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { CommonModule, DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterOutlet, NavigationEnd } from '@angular/router';
+import { clearSignedIn } from '../core/constants/session';
+import { BrandLogoComponent } from '../core/components/brand-logo/brand-logo.component';
 import { filter } from 'rxjs/operators';
 import { LucideAngularModule } from 'lucide-angular';
 import { PscThemeCustomizerComponent } from '../core/components/psc-theme-customizer/psc-theme-customizer.component';
@@ -45,7 +47,7 @@ const TABLET_QUERY = '(min-width: 768px) and (max-width: 1099.98px)';
 @Component({
   selector: 'app-psc-shell',
   standalone: true,
-  imports: [CommonModule, RouterOutlet, DatePipe, FormsModule, LucideAngularModule, PscThemeCustomizerComponent, PscTourComponent],
+  imports: [CommonModule, RouterOutlet, DatePipe, FormsModule, LucideAngularModule, PscThemeCustomizerComponent, PscTourComponent, BrandLogoComponent],
   templateUrl: './shell.component.html',
   styleUrl: './shell.component.scss'
 })
@@ -245,6 +247,13 @@ export class ShellComponent implements OnInit {
       : { x: Math.min(r.left, window.innerWidth - width - 8), bottom: window.innerHeight - r.top + 6 };
     this.settingsOpen = true;
     setTimeout(() => document.querySelector<HTMLElement>('.psc-settings-menu .psc-theme-option.active')?.focus());
+  }
+
+  /** Ends the session and returns to the login page. */
+  signOut(): void {
+    this.closeSettings();
+    clearSignedIn();
+    this.router.navigate(['/login']);
   }
 
   closeSettings(returnFocus = false): void {

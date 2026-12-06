@@ -185,6 +185,10 @@ import {
   Watch,
   X,
   XCircle,
+  MousePointerClick,
+  KeyRound,
+  Lock,
+  EyeOff,
   Zap
 } from 'lucide-angular';
 
@@ -374,5 +378,9 @@ export const PSC_ICONS = {
   Watch,
   X,
   XCircle,
+  MousePointerClick,
+  KeyRound,
+  Lock,
+  EyeOff,
   Zap
 };

@@ -1,10 +1,13 @@
-import { Injectable, signal } from '@angular/core';
+import { Injectable, inject, signal } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { BehaviorSubject, Observable, Subject, map, distinctUntilChanged } from 'rxjs';
 import { AiMessage, Artifact, ContextAttachment, Conversation } from '../models/psc.models';
-import { getArtifactLabel, isChatMode, toArtifactType } from '../constants/artifact-options';
+import { CHAT_ARTIFACT_ID, getArtifactLabel, isChatMode, toArtifactType } from '../constants/artifact-options';
 import { buildArtifactContent } from '../constants/artifact-content';
 import { ClarifyRequest, clarifyOf, clarifyQuestionsFor, clarifySummary } from '../constants/clarify-questions';
+import { ChatMode, INTERVIEW_NEXT_STEPS, InterviewAsk, InterviewQuestion, interviewOf, looksLikeQuestion } from '../constants/project-interview';
+import { ProjectBriefService } from './project-brief.service';
+import { PscMockDataService } from './psc-mock-data.service';
 import { AGENT_ARTIFACTS, AGENT_KINDS, AgentIndexEntry, agentPhase, getAgent, phaseLabel } from '../constants/agent-catalog';
 
 export interface SendMessageOptions {
@@ -39,6 +42,8 @@ const PROGRESS_TICK_MS = 150;
  */
 @Injectable({ providedIn: 'root' })
 export class ConversationService {
+  private readonly brief = inject(ProjectBriefService);
+  private readonly projects = inject(PscMockDataService);
   private readonly conversationsSubject = new BehaviorSubject<Conversation[]>(this.load());
   private readonly pendingSubject = new BehaviorSubject<Set<string>>(new Set());
 
@@ -122,18 +127,198 @@ export class ConversationService {
       };
     }
 
+    // Guided mode with a question waiting: the message is the answer (or an aside, if it's a question to the AI).
+    const asking = this.openInterview(conversationId);
+    if (asking && !options.skipClarify && !options.agentId) {
+      this.respondInterview(conversationId, asking.message, asking.ask, text, options);
+      return;
+    }
+
     // The chat remembers its agent, so reopening it keeps the same agent selected.
     const current = this.getConversation(conversationId);
     if (current && (current.agentId ?? null) !== (options.agentId ?? null)) this.update(conversationId, c => ({ ...c, agentId: options.agentId }));
 
-    this.appendMessage(conversationId, {
-      id: `user-${Date.now()}`,
-      role: 'user',
-      content: text,
-      timestamp: new Date().toISOString()
-    });
-    this.setPending(conversationId, true);
+    this.appendUser(conversationId, text);
+    this.scheduleReply(conversationId, c => [this.buildReply(c, text, options)]);
+  }
 
+  // ── Guided mode: the AI learns the project one question at a time ──
+
+  /**
+   * Opens a project's guided chat: a welcome, then the first question the project brief hasn't answered.
+   * Things the project already says (its description) go straight into the brief instead of being asked.
+   */
+  startProjectChat(projectId: string, options: { contextIds: string[]; attachments?: ContextAttachment[]; collaborators?: string[]; teamIds?: string[]; excludedTeamIds?: string[]; excludedMembers?: string[] }): Conversation {
+    const project = this.projects.findProject(projectId);
+    const name = project?.name ?? 'this project';
+    const description = project?.description?.trim() ?? '';
+    const fromDescription = !!description && !this.brief.answers(projectId).some(a => a.questionId === 'problem');
+    if (fromDescription) this.brief.record(projectId, 'problem', description);
+
+    const now = new Date().toISOString();
+    const next = this.brief.next(projectId);
+    const known = this.brief.lines(projectId);
+    const intro = known.length && !fromDescription
+      ? `Welcome back to **${name}**. I already know:\n${known.map(l => `• ${l}`).join('\n')}`
+      : `Welcome to **${name}**! I’ll ask a few quick questions to understand the project, one at a time.` +
+        (fromDescription ? `\n\nFrom your description I already have the problem: “${this.truncate(description, 140).replace(/[.!]+$/, '')}”, so I’ll skip that one.` : '');
+    const how = next
+      ? `\n\nPick an answer, type your own, or skip. Prefer to just talk? Switch to **Chat** in the prompt bar at any time. I’ll remember what you’ve told me in every chat for this project.`
+      : `\n\nThere’s nothing more I need to ask, so let’s just talk. Ask me anything, or pick a document type in the prompt bar.`;
+
+    const messages: AiMessage[] = [{ ...this.aiBase(), id: this.messageId('assistant'), content: intro + how, timestamp: now, metadata: { guided: true } }];
+    if (next) messages.push(this.askMessage(next.question, next.index, next.total, ''));
+
+    const conversation: Conversation = {
+      id: this.createId(),
+      title: `Getting started with ${name}`,
+      artifactId: CHAT_ARTIFACT_ID,
+      projectId,
+      contextIds: options.contextIds,
+      attachments: options.attachments?.length ? options.attachments : undefined,
+      collaborators: options.collaborators?.length ? [...options.collaborators] : undefined,
+      teamIds: options.teamIds?.length ? [...options.teamIds] : undefined,
+      excludedTeamIds: options.excludedTeamIds?.length ? [...options.excludedTeamIds] : undefined,
+      excludedMembers: options.excludedMembers?.length ? [...options.excludedMembers] : undefined,
+      mode: next ? 'guided' : 'chat',
+      messages,
+      createdAt: now,
+      updatedAt: now
+    };
+    this.save([...this.conversationsSubject.value, conversation]);
+    return conversation;
+  }
+
+  /**
+   * Switch between guided questions and free chat. Chat pauses the waiting question; Guided picks up at the
+   * next question the brief hasn't answered (questions answered in any chat of the project are never re-asked).
+   */
+  setMode(id: string, mode: ChatMode): void {
+    const c = this.getConversation(id);
+    if (!c || (c.mode ?? 'chat') === mode || this.isPending(id)) return;
+
+    if (mode === 'chat') {
+      const open = this.openInterview(id);
+      if (open) this.setInterview(id, open.message.id, { ...open.ask, status: 'paused' });
+      this.update(id, x => ({ ...x, mode: 'chat' }));
+      this.appendEvent(id, 'Switched to chat. Questions are paused; switch back to Guided to continue.', { mode: 'chat' });
+      return;
+    }
+
+    this.update(id, x => ({ ...x, mode: 'guided' }));
+    this.appendEvent(id, 'Switched to guided questions', { mode: 'guided' });
+    const projectId = c.projectId;
+    const next = projectId ? this.brief.next(projectId) : null;
+    if (next) {
+      const lead = this.brief.answers(projectId).length ? 'Picking up where we left off.' : 'Let’s start with the basics.';
+      this.appendMessage(id, this.askMessage(next.question, next.index, next.total, lead));
+    } else {
+      this.appendMessage(id, this.briefComplete(c, 'I’ve already asked everything I need.'));
+    }
+  }
+
+  /** The question in this chat that is waiting for an answer (Guided mode only). */
+  openInterview(conversationId: string): { message: AiMessage; ask: InterviewAsk } | null {
+    const c = this.getConversation(conversationId);
+    if (!c || c.mode !== 'guided') return null;
+    for (let i = c.messages.length - 1; i >= 0; i--) {
+      const ask = interviewOf(c.messages[i]);
+      if (ask) return ask.status === 'open' ? { message: c.messages[i], ask } : null;
+    }
+    return null;
+  }
+
+  /** Answer from the question card: a picked option (or several), or null to skip. */
+  answerInterview(conversationId: string, messageId: string, answer: string | null, options: SendMessageOptions): void {
+    const open = this.openInterview(conversationId);
+    if (!open || open.message.id !== messageId || this.isPending(conversationId)) return;
+    this.respondInterview(conversationId, open.message, open.ask, answer, options, true);
+  }
+
+  /**
+   * The user answered (or skipped) the waiting question: save it to the project brief, acknowledge it and ask
+   * the next one, or wrap up with the brief. A typed question to the AI is answered first, then the same
+   * question is asked again so the interview carries on.
+   */
+  private respondInterview(conversationId: string, message: AiMessage, ask: InterviewAsk, answer: string | null, options: SendMessageOptions, fromCard = false): void {
+    const conversation = this.getConversation(conversationId);
+    const projectId = conversation?.projectId;
+    if (!conversation || !projectId) return;
+    const text = answer?.trim() ?? '';
+
+    if (!fromCard && looksLikeQuestion(text)) {
+      this.setInterview(conversationId, message.id, { ...ask, status: 'paused' });
+      this.appendUser(conversationId, text);
+      this.scheduleReply(conversationId, c => {
+        const reply = this.asideReply(text, this.brief.lines(projectId), options);
+        const q = { id: ask.questionId, label: '', text: ask.text, hint: ask.hint, options: ask.options, multi: ask.multi } as InterviewQuestion;
+        return [{ ...this.aiBase(), content: reply, metadata: { guided: true } }, this.askMessage(q, ask.index, ask.total, 'Back to my question when you’re ready:')];
+      });
+      return;
+    }
+
+    this.setInterview(conversationId, message.id, { ...ask, status: text ? 'answered' : 'skipped', answer: text || undefined });
+    this.brief.record(projectId, ask.questionId, text);
+    this.appendUser(conversationId, text || 'Skip this question');
+    this.scheduleReply(conversationId, c => {
+      const label = this.brief.label(ask.questionId);
+      const ack = text ? `Got it. **${label}:** ${this.truncate(text, 120)}.` : 'No problem, we can come back to that later.';
+      const next = this.brief.next(projectId);
+      if (next) return [this.askMessage(next.question, next.index, next.total, ack)];
+      this.update(conversationId, x => ({ ...x, mode: 'chat' }));
+      return [this.briefComplete(c, ack)];
+    });
+  }
+
+  /** A question to the AI in the middle of the guided questions: answer it briefly, using what the brief already says. */
+  private asideReply(prompt: string, brief: string[], options: SendMessageOptions): string {
+    const topic = this.truncate(prompt.replace(/\s+/g, ' ').trim(), 80);
+    const known = brief.length ? ` Going by what you’ve told me so far (${brief.slice(0, 2).join('; ')}),` : '';
+    const n = options.contextNames.length;
+    const grounded = n ? ` I’ll check it against the ${n} context item${n === 1 ? '' : 's'} in this chat too.` : '';
+    return `Good question: “${topic}”.${known} I’d answer it in terms of what changes for your users and how you’d measure it.${grounded} ` +
+      `We can dig into it properly in **Chat** mode whenever you like.`;
+  }
+
+  /** Wrap-up: the brief so far, saved to Product Memory, and what to do next. The chat carries on in Chat mode. */
+  private briefComplete(c: Conversation, lead: string): AiMessage {
+    const projectId = c.projectId ?? '';
+    const name = this.projects.findProject(projectId)?.name ?? 'this project';
+    const lines = this.brief.lines(projectId);
+    if (lines.length) this.brief.saveToMemory(projectId, name);
+    const body = lines.length
+      ? `Here’s the **project brief** I’ll use in every chat for ${name}:\n${lines.map(l => `• ${l}`).join('\n')}\n\nIt’s saved to Product Memory, so you won’t have to repeat any of it.`
+      : `You skipped the questions, which is fine. Tell me about ${name} whenever you like.`;
+    return {
+      ...this.aiBase(),
+      content: `${lead}\n\nThat’s everything I need for now. ${body}\n\nWe’re in **Chat** mode now: ask me anything, or pick a next step.`,
+      metadata: { nextSteps: INTERVIEW_NEXT_STEPS, guided: true }
+    };
+  }
+
+  private askMessage(q: InterviewQuestion, index: number, total: number, lead: string): AiMessage {
+    const ask: InterviewAsk = { questionId: q.id, text: q.text, hint: q.hint, options: [...q.options], multi: q.multi, index, total, status: 'open' };
+    return { ...this.aiBase(), id: this.messageId('ask'), content: `${lead ? lead + '\n\n' : ''}**${q.text}**`, metadata: { interview: ask, guided: true } };
+  }
+
+  private setInterview(conversationId: string, messageId: string, ask: InterviewAsk): void {
+    this.update(conversationId, c => ({
+      ...c,
+      messages: c.messages.map(m => (m.id === messageId ? { ...m, metadata: { ...(m.metadata ?? {}), interview: ask } } : m))
+    }));
+  }
+
+  private appendUser(conversationId: string, text: string): void {
+    this.appendMessage(conversationId, { id: this.messageId('user'), role: 'user', content: text, timestamp: new Date().toISOString() });
+  }
+
+  private appendEvent(conversationId: string, content: string, metadata: Record<string, unknown>): void {
+    this.appendMessage(conversationId, { id: this.messageId('event'), role: 'event', content, timestamp: new Date().toISOString(), metadata });
+  }
+
+  /** Simulated thinking time with progress, then the reply message(s) land in the chat. */
+  private scheduleReply(conversationId: string, build: (c: Conversation) => AiMessage[]): void {
+    this.setPending(conversationId, true);
     const startedAt = Date.now();
     const ticker = window.setInterval(() => {
       const pct = Math.min(95, Math.round(((Date.now() - startedAt) / RESPONSE_DELAY_MS) * 100));
@@ -144,12 +329,20 @@ export class ConversationService {
       window.clearInterval(ticker);
       const conversation = this.getConversation(conversationId);
       if (conversation) {
-        this.appendMessage(conversationId, this.buildReply(conversation, text, options));
+        for (const m of build(conversation)) this.appendMessage(conversationId, { ...m, id: m.id || this.messageId('assistant'), timestamp: new Date().toISOString() });
       }
       this.generationProgress.update(({ [conversationId]: _done, ...rest }) => rest);
       this.setPending(conversationId, false);
       this.replyArrived.next(conversationId);
     }, RESPONSE_DELAY_MS);
+  }
+
+  private aiBase(): AiMessage {
+    return { id: '', role: 'agent', agentName: 'Product Studio AI', agentAvatar: '✦', content: '', timestamp: new Date().toISOString() };
+  }
+
+  private messageId(prefix: string): string {
+    return `${prefix}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
   }
 
   findArtifact(conversationId: string, artifactId: string): Artifact | undefined {
@@ -312,7 +505,8 @@ export class ConversationService {
 
   private buildReply(conversation: Conversation, prompt: string, options: SendMessageOptions): AiMessage {
     const previousArtifacts = conversation.messages.flatMap(m => m.artifacts || []);
-    const isFirstReply = !conversation.messages.some(m => m.role !== 'user' && m.role !== 'event' && !clarifyOf(m));
+    // Guided-mode messages (welcome, questions, wrap-up) aren't replies to a request: the first real answer still counts as first.
+    const isFirstReply = !conversation.messages.some(m => m.role !== 'user' && m.role !== 'event' && !clarifyOf(m) && !m.metadata?.['guided']);
     const now = new Date().toISOString();
     const base = {
       id: `assistant-${Date.now()}`,
@@ -326,16 +520,32 @@ export class ConversationService {
     const agent = getAgent(options.agentId);
     if (agent) return this.agentReply(agent, conversation, prompt, options, previousArtifacts, isFirstReply, base);
 
+    // The project brief (from guided questions) grounds every draft, and answers questions the draft would ask.
+    const briefLines = this.brief.lines(conversation.projectId);
+    const known = this.brief.known(conversation.projectId);
+    if (briefLines.length && !isChatMode(options.artifactId)) {
+      options = { ...options, contextNames: [`Project brief (${briefLines.length} answer${briefLines.length === 1 ? '' : 's'})`, ...options.contextNames] };
+    }
+
     // Human in the loop: the first time a document type is requested in this chat, ask before drafting.
     const draftedType = previousArtifacts.some(a => a.type === toArtifactType(options.artifactId));
     if (!isChatMode(options.artifactId) && !options.skipClarify && !draftedType) {
       const label = getArtifactLabel(options.artifactId).toLowerCase();
-      const clarify: ClarifyRequest = { artifactId: options.artifactId, prompt, status: 'pending', questions: clarifyQuestionsFor(options.artifactId) };
-      return {
-        ...base,
-        content: `Before I draft the **${label}**, a few quick questions so it fits what you need. Pick an answer for each (or add your own), then select **Generate**. You can also skip and I’ll use sensible defaults.`,
-        metadata: { clarify }
-      };
+      const all = clarifyQuestionsFor(options.artifactId);
+      const fromBrief = all.filter(q => known[q.id]).map(q => `• ${q.text.replace(/\?$/, '')}: ${known[q.id]} (from the project brief)`);
+      const questions = all.filter(q => !known[q.id]);
+      const briefPrompt = fromBrief.length ? `${prompt}\n\nProject brief: ${briefLines.join('; ')}` : prompt;
+      if (questions.length) {
+        const clarify: ClarifyRequest = { artifactId: options.artifactId, prompt: briefPrompt, status: 'pending', questions };
+        const already = fromBrief.length ? ` I already have ${fromBrief.length === 1 ? 'one answer' : fromBrief.length + ' answers'} from the project brief, so just these.` : '';
+        return {
+          ...base,
+          content: `Before I draft the **${label}**, a few quick questions so it fits what you need.${already} Pick an answer for each (or add your own), then select **Generate**. You can also skip and I’ll use sensible defaults.`,
+          metadata: { clarify }
+        };
+      }
+      // The brief answers every question: draft straight away.
+      options = { ...options, skipClarify: true, draftPrompt: briefPrompt, answerLines: fromBrief };
     }
 
     const reply = this.draftReply(conversation, options.draftPrompt ?? prompt, options, previousArtifacts, isFirstReply, base);
@@ -349,7 +559,7 @@ export class ConversationService {
   private draftReply(conversation: Conversation, prompt: string, options: SendMessageOptions, previousArtifacts: Artifact[], isFirstReply: boolean,
     base: Pick<AiMessage, 'id' | 'role' | 'agentName' | 'agentAvatar' | 'timestamp'>): AiMessage {
     if (isChatMode(options.artifactId)) {
-      return { ...base, content: this.chatReply(prompt, options, isFirstReply, previousArtifacts.length > 0) };
+      return { ...base, content: this.chatReply(prompt, options, isFirstReply, previousArtifacts.length > 0, this.brief.lines(conversation.projectId)) };
     }
 
     if (isFirstReply) {
@@ -418,11 +628,17 @@ export class ConversationService {
   }
 
   /** Plain conversation (Chat mode): answer in the thread, no draft — offer a document only as a next step. */
-  private chatReply(prompt: string, options: SendMessageOptions, isFirstReply: boolean, hasDrafts: boolean): string {
+  private chatReply(prompt: string, options: SendMessageOptions, isFirstReply: boolean, hasDrafts: boolean, brief: string[] = []): string {
     const topic = this.truncate(prompt.replace(/\s+/g, ' ').trim(), 80);
     const n = options.contextNames.length;
     const grounded = n ? `\n\nI’m using the **${n} context item${n === 1 ? '' : 's'}** you added.` : '';
     const lifecycle = options.lifecycle ? `\n\n**Where the project is:** ${options.lifecycle}.` : '';
+
+    // The project brief already answers the basics: build on it instead of asking again.
+    if (isFirstReply && brief.length) {
+      return `On “${topic}”, here’s what I’m working from in the project brief:\n\n${brief.slice(0, 5).map(l => `• ${l}`).join('\n')}${grounded}${lifecycle}\n\n` +
+        `Given that, I’d settle the riskiest assumption first, then shape the scope around it. Ask me anything, or pick **PRD**, **Roadmap** or another type from **Chat** in the prompt bar and I’ll draft it from the brief.`;
+    }
 
     if (isFirstReply) {
       return `Happy to think this through with you. On “${topic}”, here’s where I’d start:\n\n` +

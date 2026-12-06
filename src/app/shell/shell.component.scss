@@ -84,14 +84,14 @@
 .psc-rail-logo-icon-wrap {
   width: 32px;
   height: 32px;
-  border-radius: 8px;
-  background: var(--psc-gradient-brand);
+  border-radius: 9px;
+  background: var(--psc-surface);
+  border: 1px solid var(--psc-border);
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 16px;
   flex-shrink: 0;
-  box-shadow: 0 2px 8px rgb(var(--psc-primary-rgb) / 0.3);
+  box-shadow: 0 2px 8px rgb(var(--psc-primary-rgb) / 0.14);
 }
 
 .psc-rail-logo-text {
@@ -685,4 +685,10 @@
   kbd { margin-left: auto; padding: 1px 6px; border: 1px solid var(--psc-border); border-radius: 5px; color: var(--psc-text-subtle); font: 700 10.5px 'Mulish', sans-serif; }
 }
 .psc-settings-item-label { flex: 1; }
+.psc-settings-sep { height: 1px; margin: 6px 4px; background: var(--psc-border); }
+.psc-settings-item--signout {
+  color: var(--psc-error);
+  > lucide-icon { color: var(--psc-error); }
+  &:hover, &:focus-visible { background: rgb(220 38 38 / .08); }
+}
 .psc-settings-item .psc-theme-palette-dot { flex-shrink: 0; width: 16px; height: 16px; }

@@ -216,6 +216,8 @@ export interface Conversation {
   excludedMembers?: string[];
   /** Agent from the Agent Catalog that runs on this chat's messages (e.g. "L0-vision-market-analyzer"). */
   agentId?: string;
+  /** guided = the AI asks one question at a time to learn the project; chat (default) = free conversation. */
+  mode?: 'guided' | 'chat';
   messages: AiMessage[];
   createdAt: string;
   updatedAt: string;

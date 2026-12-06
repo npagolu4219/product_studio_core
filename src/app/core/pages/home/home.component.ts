@@ -12,6 +12,7 @@ import { AiMessage, Artifact, Conversation, PdlcPhaseId, Project, ProjectLifecyc
 import { TeamsService } from '../../services/teams.service';
 import { TourId, TourService } from '../../services/tour.service';
 import { ClarifyQuestion, ClarifyRequest, clarifyOf, clarifySummary } from '../../constants/clarify-questions';
+import { ChatMode, InterviewAsk, NextStep, interviewOf, nextStepsOf } from '../../constants/project-interview';
 import { PDLC_PHASES, PdlcDeliverable, PdlcPhase, pdlcPhase } from '../../constants/pdlc';
 import { ProjectLifecycleService } from '../../services/project-lifecycle.service';
 import { KnowledgeKind, KnowledgeRef } from '../../models/product-memory.models';
@@ -57,6 +58,8 @@ interface RouteState {
   projectId: string | null;
   /** ?kickoff=1 (from the New Project wizard) pre-fills a first prompt for the project. */
   kickoff: boolean;
+  /** ?guided=1 (right after a project is created) opens the project's guided chat. */
+  guided?: boolean;
   /** ?prompt=… pre-fills the prompt (e.g. "Iterate in chat" from the Repository). */
   prompt?: string | null;
   /** ?context=<memoryId> ("Use in chat" on Product Memory) pre-selects that item as knowledge. */
@@ -361,6 +364,8 @@ export class HomeComponent implements OnInit, AfterViewChecked, OnDestroy {
 
   /** Timeline note icon: someone joined (user-plus) or left (user-minus). */
   eventIcon(m: AiMessage): string {
+    const mode = m.metadata?.['mode'];
+    if (mode) return mode === 'guided' ? 'list-checks' : 'message-circle';
     return (m.metadata?.['membership'] as { joined?: boolean } | undefined)?.joined === false ? 'user-minus' : 'user-plus';
   }
 
@@ -841,11 +846,12 @@ export class HomeComponent implements OnInit, AfterViewChecked, OnDestroy {
           const openArtifactId = query.get('artifact');
           const projectId = query.get('project');
           const kickoff = query.get('kickoff') === '1';
+          const guided = query.get('guided') === '1';
           const contextId = query.get('context');
           const agentId = query.get('agent');
           const prompt = query.get('prompt');
           if (!conversationId) {
-            return of<RouteState>({ artifactId, conversationId: null, openArtifactId: null, projectId, kickoff, contextId, agentId, prompt, pending: false });
+            return of<RouteState>({ artifactId, conversationId: null, openArtifactId: null, projectId, kickoff, guided, contextId, agentId, prompt, pending: false });
           }
           return combineLatest([
             this.conversations.watchConversation(conversationId),
@@ -1357,6 +1363,7 @@ export class HomeComponent implements OnInit, AfterViewChecked, OnDestroy {
 
   get promptPlaceholder(): string {
     const p = this.selectedProject;
+    if (this.openQuestion) return 'Type your answer, or ask me anything…';
     if (isChatMode(this.selectedArtifact)) {
       return p ? `Ask anything about ${p.name}…` : 'Ask anything, or describe an idea you’re working on…';
     }
@@ -1556,6 +1563,113 @@ export class HomeComponent implements OnInit, AfterViewChecked, OnDestroy {
     this.shouldScroll = true;
   }
 
+  // ── Guided mode: the AI asks one question at a time to learn the project ──
+  readonly interviewOf = interviewOf;
+  readonly nextStepsOf = nextStepsOf;
+  /** message id → options picked on a multi-answer question (until sent). */
+  private interviewPicks: Record<string, string[]> = {};
+
+  /** Guided or Chat. A new chat is a free conversation until Guided is chosen. */
+  get chatMode(): ChatMode {
+    return this.activeConversation?.mode ?? 'chat';
+  }
+
+  /** The Guided / Chat switch shows in project chats (not while a catalog agent runs the chat). */
+  get showModeSwitch(): boolean {
+    const projectId = this.activeConversation ? this.activeConversation.projectId : this.selectedProjectId;
+    return !!projectId && !(this.agentsEnabled && this.selectedAgentId);
+  }
+
+  /** The question waiting for an answer, for the progress note in the prompt bar. */
+  get openQuestion(): InterviewAsk | null {
+    return this.activeConversation ? this.conversations.openInterview(this.activeConversation.id)?.ask ?? null : null;
+  }
+
+  setChatMode(mode: ChatMode): void {
+    if (mode === this.chatMode || this.isTyping) return;
+    if (this.activeConversation) {
+      this.conversations.setMode(this.activeConversation.id, mode);
+      this.shouldScroll = true;
+      this.voiceMessage = mode === 'guided' ? 'Guided questions on. Answer each question, or switch back to Chat at any time.' : 'Chat mode. Questions are paused.';
+      this.focusPrompt();
+      return;
+    }
+    if (mode === 'guided') this.startGuidedChat(false);
+  }
+
+  /** Opens a guided chat for the selected project, with the same context and people a new chat would have. */
+  startGuidedChat(replaceUrl: boolean): void {
+    const projectId = this.selectedProjectId;
+    if (!projectId || this.activeConversation) return;
+    const conversation = this.conversations.startProjectChat(projectId, {
+      contextIds: this.selectedContextIds,
+      attachments: this.attachments,
+      collaborators: this.newChatCollaborators,
+      teamIds: this.newChatTeamIds,
+      excludedTeamIds: this.newChatExcludedTeamIds,
+      excludedMembers: this.newChatExcludedMembers
+    });
+    this.resetNewChatMembership();
+    this.shouldScroll = true;
+    this.router.navigate(['/psc', 'home', conversation.artifactId, conversation.id], { replaceUrl });
+  }
+
+  /** The card is live only for the question waiting for an answer, in Guided mode. */
+  isLiveQuestion(message: AiMessage): boolean {
+    const ask = interviewOf(message);
+    return ask?.status === 'open' && this.chatMode === 'guided';
+  }
+
+  isInterviewPicked(message: AiMessage, option: string): boolean {
+    return !!this.interviewPicks[message.id]?.includes(option);
+  }
+
+  /** Single-answer questions send on click; multi-answer questions collect picks until Send. */
+  pickInterview(message: AiMessage, option: string): void {
+    const ask = interviewOf(message);
+    if (!ask || !this.isLiveQuestion(message) || this.isTyping) return;
+    if (!ask.multi) {
+      this.answerQuestion(message, option);
+      return;
+    }
+    const picks = this.interviewPicks[message.id] ?? [];
+    this.interviewPicks[message.id] = picks.includes(option) ? picks.filter(o => o !== option) : [...picks, option];
+  }
+
+  interviewPickCount(message: AiMessage): number {
+    return this.interviewPicks[message.id]?.length ?? 0;
+  }
+
+  sendInterviewPicks(message: AiMessage): void {
+    const picks = this.interviewPicks[message.id] ?? [];
+    if (picks.length) this.answerQuestion(message, picks.join(', '));
+  }
+
+  /** Skip the waiting question (from the card or the prompt bar). */
+  skipQuestion(message?: AiMessage): void {
+    const conv = this.activeConversation;
+    const target = message ?? (conv ? this.conversations.openInterview(conv.id)?.message : undefined);
+    if (target) this.answerQuestion(target, null);
+  }
+
+  private answerQuestion(message: AiMessage, answer: string | null): void {
+    const conv = this.activeConversation;
+    if (!conv || this.isTyping) return;
+    this.conversations.answerInterview(conv.id, message.id, answer, { artifactId: this.selectedArtifact, contextNames: this.contextLabels, sharedWith: this.sharedWith });
+    delete this.interviewPicks[message.id];
+    this.shouldScroll = true;
+    this.focusPrompt();
+  }
+
+  /** A next step offered after the interview: pick that document type and pre-fill the request. */
+  useNextStep(step: NextStep): void {
+    const p = this.selectedProject;
+    this.selectArtifact(step.artifactId);
+    this.promptText = `Create a ${getArtifactLabel(step.artifactId)} for ${p?.name ?? 'this project'} from the project brief.`;
+    this.refineUndo = null;
+    this.focusPrompt(true);
+  }
+
   /** Set when Send was pressed without a project: the prompt is sent once one is picked. */
   sendAfterProject = false;
   private carryContext: { contextIds: string[]; attachments: ContextAttachment[] } | null = null;
@@ -1744,6 +1858,12 @@ export class HomeComponent implements OnInit, AfterViewChecked, OnDestroy {
         this.attachments = [...this.attachments, ...carry.attachments.filter(a => !this.attachments.some(x => x.id === a.id))];
       }
       setTimeout(() => this.sendPrompt());
+    }
+
+    // Just created a project: open its guided chat (the AI asks questions to learn the project).
+    if (!conversation && state.guided) {
+      if (this.selectedProjectId) setTimeout(() => this.startGuidedChat(true));
+      else this.router.navigate([], { relativeTo: this.route, queryParams: { guided: null }, queryParamsHandling: 'merge', replaceUrl: true });
     }
 
     // Arriving from the New Project wizard: pre-fill a first prompt for the project, ready to send.

@@ -1,0 +1,82 @@
+<main class="lg">
+  <!-- Left: what Product Studio is, over a physics playground -->
+  <section class="lg-info" aria-labelledby="lg-title">
+    <div class="lg-stage" #stage>
+      <canvas #canvas class="lg-canvas" aria-hidden="true"></canvas>
+    </div>
+
+    <div class="lg-info-content">
+      <div class="lg-brand">
+        <span class="lg-brand-mark"><app-brand-logo [size]="24"></app-brand-logo></span>
+        <span>Product Studio</span>
+      </div>
+
+      <h1 id="lg-title">Ideas in.<br><span class="lg-grad">Shipped plans out.</span></h1>
+      <p class="lg-lede">The AI workspace for product teams: from first idea to PRD, roadmap and stories, all grounded in the tools you already use.</p>
+
+      <ul class="lg-features">
+        <li *ngFor="let f of features">
+          <span class="lg-feature-icon"><lucide-icon [name]="f.icon" [size]="16"></lucide-icon></span>
+          <span><strong>{{ f.title }}</strong>{{ f.text }}</span>
+        </li>
+      </ul>
+
+      <div class="lg-play" *ngIf="!reducedMotion">
+        <span class="lg-play-hint"><lucide-icon name="mouse-pointer-click" [size]="13"></lucide-icon>Drag a bubble to throw it. Click empty space for a burst.</span>
+        <button type="button" class="lg-play-btn" (click)="shake()"><lucide-icon name="refresh-cw" [size]="13"></lucide-icon>Shake</button>
+        <button type="button" class="lg-play-btn" (click)="resetPlayground()"><lucide-icon name="rotate-ccw" [size]="13"></lucide-icon>Reset</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Right: sign in -->
+  <section class="lg-auth" aria-labelledby="lg-signin">
+    <form class="lg-card" (ngSubmit)="signIn()" novalidate>
+      <div class="lg-card-mark"><app-brand-logo [size]="28"></app-brand-logo></div>
+      <h2 id="lg-signin">Welcome back</h2>
+      <p class="lg-card-sub">Sign in to continue to Product Studio.</p>
+
+      <button type="button" class="lg-sso" (click)="sso()">
+        <lucide-icon name="key-round" [size]="16"></lucide-icon>Continue with single sign-on
+      </button>
+
+      <div class="lg-divider"><span>or with email</span></div>
+
+      <label class="lg-field">
+        <span>Work email</span>
+        <span class="lg-input" [class.invalid]="submitted && emailError">
+          <lucide-icon name="mail" [size]="15"></lucide-icon>
+          <input type="email" name="email" [(ngModel)]="email" autocomplete="email" placeholder="name@company.com"
+            [attr.aria-invalid]="submitted && !!emailError" aria-describedby="lg-email-err" required>
+        </span>
+        <small class="lg-err" id="lg-email-err" *ngIf="submitted && emailError">{{ emailError }}</small>
+      </label>
+
+      <label class="lg-field">
+        <span class="lg-field-row">Password <button type="button" class="lg-link" (click)="forgot()">Forgot password?</button></span>
+        <span class="lg-input" [class.invalid]="submitted && passwordError">
+          <lucide-icon name="lock" [size]="15"></lucide-icon>
+          <input [type]="showPassword ? 'text' : 'password'" name="password" [(ngModel)]="password" autocomplete="current-password" placeholder="Your password"
+            [attr.aria-invalid]="submitted && !!passwordError" aria-describedby="lg-pw-err" required>
+          <button type="button" class="lg-eye" (click)="showPassword = !showPassword" [attr.aria-label]="showPassword ? 'Hide password' : 'Show password'" [attr.aria-pressed]="showPassword">
+            <lucide-icon [name]="showPassword ? 'eye-off' : 'eye'" [size]="15"></lucide-icon>
+          </button>
+        </span>
+        <small class="lg-err" id="lg-pw-err" *ngIf="submitted && passwordError">{{ passwordError }}</small>
+      </label>
+
+      <label class="lg-check">
+        <input type="checkbox" name="remember" [(ngModel)]="remember">
+        <span>Remember my email</span>
+      </label>
+
+      <button type="submit" class="lg-submit" [disabled]="submitting">
+        <lucide-icon [name]="submitting ? 'loader' : 'arrow-right'" [size]="16" [class.lg-spin]="submitting"></lucide-icon>
+        {{ submitting ? 'Signing in…' : 'Sign in' }}
+      </button>
+
+      <p class="lg-notice" role="status" aria-live="polite">{{ notice }}</p>
+    </form>
+    <p class="lg-foot">© {{ year }} Product Studio · <a href="#" (click)="$event.preventDefault()">Privacy</a> · <a href="#" (click)="$event.preventDefault()">Terms</a></p>
+  </section>
+</main>
