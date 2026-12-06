@@ -1,5 +1,6 @@
 import { Component, OnInit, output } from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { BrandLogoComponent } from '../brand-logo/brand-logo.component';
 import { LucideAngularModule } from 'lucide-angular';
 import { PscMockDataService } from '../../services/psc-mock-data.service';
 import { Integration } from '../../models/psc.models';
@@ -26,7 +27,7 @@ const CONTEXT_TOOLS: Integration['type'][] = ['jira', 'confluence', 'ado', 'gith
 @Component({
   selector: 'app-psc-onboarding',
   standalone: true,
-  imports: [CommonModule, LucideAngularModule],
+  imports: [CommonModule, LucideAngularModule, BrandLogoComponent],
   templateUrl: './psc-onboarding.component.html',
   styleUrl: './psc-onboarding.component.scss'
 })

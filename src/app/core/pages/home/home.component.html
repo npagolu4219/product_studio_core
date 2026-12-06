@@ -182,6 +182,42 @@
                 </ng-template>
               </section>
 
+              <!-- Guided mode: one question at a time; answers go into the project brief -->
+              <section class="psc-ask" *ngIf="interviewOf(message) as q" [class.live]="isLiveQuestion(message)" [attr.aria-label]="'Question ' + q.index + ' of ' + q.total">
+                <div class="psc-ask-head">
+                  <span class="psc-ask-step">Question {{ q.index }} of {{ q.total }}</span>
+                  <span class="psc-ask-dots" aria-hidden="true"><i *ngFor="let d of [].constructor(q.total); let i = index" [class.on]="i < q.index"></i></span>
+                  <small *ngIf="q.hint && isLiveQuestion(message)">{{ q.hint }}</small>
+                </div>
+                <ng-container *ngIf="isLiveQuestion(message); else askDone">
+                  <div class="psc-ask-opts" role="group" [attr.aria-label]="q.text">
+                    <button type="button" class="psc-clarify-opt" *ngFor="let o of q.options" [disabled]="isTyping"
+                      [class.on]="isInterviewPicked(message, o)" [attr.aria-pressed]="q.multi ? isInterviewPicked(message, o) : null"
+                      (click)="pickInterview(message, o)">
+                      <lucide-icon *ngIf="q.multi && isInterviewPicked(message, o)" name="check" [size]="12"></lucide-icon>{{ o }}
+                    </button>
+                  </div>
+                  <div class="psc-ask-foot">
+                    <span class="psc-clarify-tip"><lucide-icon name="message-square" [size]="12"></lucide-icon>Or type your own answer below.</span>
+                    <button type="button" class="psc-clarify-skip" (click)="skipQuestion(message)" [disabled]="isTyping">Skip</button>
+                    <button type="button" class="psc-clarify-go" *ngIf="q.multi" (click)="sendInterviewPicks(message)" [disabled]="isTyping || !interviewPickCount(message)">
+                      Send<lucide-icon name="arrow-right" [size]="14"></lucide-icon>
+                    </button>
+                  </div>
+                </ng-container>
+                <ng-template #askDone>
+                  <p class="psc-ask-note" *ngIf="q.status === 'paused'">Paused. Switch to <strong>Guided</strong> to carry on with the questions.</p>
+                  <p class="psc-ask-note" *ngIf="q.status === 'open'">Waiting for an answer. Switch to <strong>Guided</strong> to answer it.</p>
+                </ng-template>
+              </section>
+
+              <!-- After the guided questions: suggested next steps -->
+              <div class="psc-next-steps" *ngIf="nextStepsOf(message).length">
+                <button type="button" class="psc-next-step" *ngFor="let st of nextStepsOf(message)" (click)="useNextStep(st)">
+                  <lucide-icon [name]="st.icon" [size]="14"></lucide-icon>{{ st.label }}
+                </button>
+              </div>
+
               <div class="psc-generated-artifacts" *ngIf="message.artifacts?.length">
                 <button type="button" class="psc-generated-artifact" *ngFor="let artifact of message.artifacts; trackBy: trackById"
                   [class.open]="isArtifactOpen(artifact)" [attr.aria-pressed]="isArtifactOpen(artifact)"
@@ -201,12 +237,33 @@
 
       <!-- The prompt bar lives in projects (and older chats); the Home landing shows projects only -->
       <div class="psc-prompt-composer" *ngIf="showComposer" [class.psc-tab-hidden]="otherTabOpen" (click)="$event.stopPropagation()">
+        <!-- One chat, two ways to talk: guided questions or free conversation -->
+        <div class="psc-mode-bar" *ngIf="showModeSwitch">
+          <div class="psc-mode-switch" role="radiogroup" aria-label="Conversation mode">
+            <button type="button" role="radio" [attr.aria-checked]="chatMode === 'guided'" [class.on]="chatMode === 'guided'" [disabled]="isTyping"
+              (click)="setChatMode('guided')" data-tip="The AI asks one question at a time to learn the project">
+              <lucide-icon name="list-checks" [size]="13"></lucide-icon>Guided
+            </button>
+            <button type="button" role="radio" [attr.aria-checked]="chatMode === 'chat'" [class.on]="chatMode === 'chat'" [disabled]="isTyping"
+              (click)="setChatMode('chat')" data-tip="Talk freely; the AI still knows the project">
+              <lucide-icon name="message-circle" [size]="13"></lucide-icon>Chat
+            </button>
+          </div>
+          <span class="psc-mode-note" *ngIf="openQuestion as oq; else modeHint">
+            Question {{ oq.index }} of {{ oq.total }}
+            <button type="button" class="psc-mode-skip" (click)="skipQuestion()" [disabled]="isTyping">Skip</button>
+          </span>
+          <ng-template #modeHint>
+            <span class="psc-mode-note">{{ chatMode === 'guided' ? 'Guided questions' : activeConversation ? 'Free conversation. The AI knows the project brief.' : 'Choose Guided to have the AI ask about the project first.' }}</span>
+          </ng-template>
+        </div>
+
         <div class="psc-prompt-input" [class.refining]="isRefining" data-tour="pb-input">
           <label class="psc-sr-only" for="product-prompt">Describe your product requirement</label>
           <textarea id="product-prompt" #promptInput [ngModel]="promptText" (ngModelChange)="onPromptChange($event)"
             [rows]="docked ? 2 : 3" (keydown.enter)="submitOnEnter($event)" (focus)="closeMenus()"
             [readonly]="isRefining" [attr.aria-busy]="isRefining" aria-describedby="refine-status"
-            [placeholder]="conversationStarted ? (projectMode ? 'Reply or ask for changes…' : 'Reply, ask for changes, or pick another artifact…') : promptPlaceholder"></textarea>
+            [placeholder]="openQuestion ? 'Type your answer, or ask me anything…' : conversationStarted ? (projectMode ? 'Reply or ask for changes…' : 'Reply, ask for changes, or pick another artifact…') : promptPlaceholder"></textarea>
 
         </div>
 

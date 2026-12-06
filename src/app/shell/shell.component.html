@@ -5,7 +5,7 @@
       <lucide-icon name="menu" [size]="20"></lucide-icon>
     </button>
     <button type="button" class="psc-topbar-brand" (click)="navigate('home')" aria-label="Product Studio home">
-      <span class="psc-rail-logo-icon-wrap"><lucide-icon name="zap" [size]="15" color="white"></lucide-icon></span>
+      <span class="psc-rail-logo-icon-wrap"><app-brand-logo [size]="21"></app-brand-logo></span>
       <span>Product Studio</span>
     </button>
     <span class="psc-topbar-spacer"></span>
@@ -23,7 +23,7 @@
     <div class="psc-rail-top">
       <button type="button" class="psc-rail-logo" (click)="railCollapsed ? toggleNav() : navigate('home')"
         [attr.aria-label]="railCollapsed ? 'Expand navigation' : 'Dashboard'" [title]="railCollapsed ? 'Expand navigation' : 'Dashboard'">
-        <span class="psc-rail-logo-icon-wrap"><lucide-icon name="zap" [size]="16" color="white"></lucide-icon></span>
+        <span class="psc-rail-logo-icon-wrap"><app-brand-logo [size]="22"></app-brand-logo></span>
         <span class="psc-rail-logo-text">Product Studio</span>
       </button>
       <button type="button" class="psc-rail-collapse-btn" *ngIf="!railCollapsed" (click)="toggleNav()"
@@ -188,6 +188,11 @@
     <lucide-icon name="search" [size]="15"></lucide-icon>
     <span class="psc-settings-item-label">Search</span>
     <kbd *ngIf="viewport === 'desktop'">⌘K</kbd>
+  </button>
+  <div class="psc-settings-sep" role="separator"></div>
+  <button type="button" role="menuitem" class="psc-settings-item psc-settings-item--signout" (click)="signOut()">
+    <lucide-icon name="log-out" [size]="15"></lucide-icon>
+    <span class="psc-settings-item-label">Sign out</span>
   </button>
 </div>
 
