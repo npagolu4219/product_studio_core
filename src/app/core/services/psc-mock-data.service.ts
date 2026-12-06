@@ -1,10 +1,14 @@
-import { Injectable } from '@angular/core';
+import { Injectable, inject } from '@angular/core';
 import { Observable, of, delay } from 'rxjs';
 import {
   Project, BackgroundJob, Agent,
   Notification, Integration, TeamMember, AnalyticsData, Decision
 } from '../models/psc.models';
 import { d, dt } from '../utils/date-utils';
+import { registerProjectColorSync } from '../constants/project-visuals';
+import { StudioApiService } from './studio/studio-api.service';
+import type { ProjectWrite, StudioPerson, StudioProject } from './studio/studio-api.models';
+import { SyncNoticeService } from './studio/sync-notice.service';
 
 @Injectable({ providedIn: 'root' })
 export class PscMockDataService {
@@ -183,18 +187,51 @@ export class PscMockDataService {
 
   /** Projects created in the New Project wizard are kept locally so they (and their chats) survive a reload. */
   private readonly createdKey = 'psc.projects.created';
+  private readonly api = inject(StudioApiService);
+  private readonly notice = inject(SyncNoticeService);
+  /** True when projects and people come from the studio API (otherwise sample data plus this browser's storage). */
+  readonly remote = this.api.enabled;
 
   constructor() {
+    if (this.remote) {
+      // Filled in by StudioBootstrapService before the first screen. No sample projects or people.
+      this.projects.length = 0;
+      this.teamMembers.length = 0;
+      registerProjectColorSync((id, colorIndex) => this.saveRemote(id, { colorIndex }, 'the project colour'));
+      return;
+    }
     try {
       const created: Project[] = JSON.parse(localStorage.getItem(this.createdKey) || '[]');
       if (Array.isArray(created)) this.projects.unshift(...created.filter(c => !this.projects.some(p => p.id === c.id)));
     } catch { /* storage unavailable */ }
   }
 
+  /** API mode: the server's projects and people replace the store's contents (same arrays, so references stay valid). */
+  hydrate(projects: StudioProject[], people: StudioPerson[]): void {
+    this.projects.splice(0, this.projects.length, ...projects);
+    this.teamMembers.splice(0, this.teamMembers.length, ...people);
+  }
+
   /** Adds a project to the shared store (top of the list) and persists it. Returns the stored project. */
   addProject(input: Omit<Project, 'id'>): Project {
-    const project: Project = { ...input, id: `p${Date.now().toString(36)}` };
+    // With the API, the browser picks the id (a uuid) so the project can be used right away.
+    const project: Project = { ...input, id: this.remote ? crypto.randomUUID() : `p${Date.now().toString(36)}` };
     this.projects.unshift(project);
+    if (this.remote) {
+      this.api
+        .createProject({
+          id: project.id, name: project.name, description: project.description, status: project.status, tags: project.tags,
+          progress: project.progress, memoryAutoUpdate: project.memoryAutoUpdate ?? false,
+          integrations: project.integrations, memberIds: this.memberIdsFor(project.team)
+        })
+        .then(saved => this.replace(project.id, saved))
+        .catch(err => {
+          const i = this.projects.findIndex(p => p.id === project.id);
+          if (i >= 0) this.projects.splice(i, 1);
+          this.notice.failed(`the project “${project.name}”`, err);
+        });
+      return project;
+    }
     try {
       const created: Project[] = JSON.parse(localStorage.getItem(this.createdKey) || '[]');
       localStorage.setItem(this.createdKey, JSON.stringify([project, ...(Array.isArray(created) ? created : [])]));
@@ -208,6 +245,10 @@ export class PscMockDataService {
     if (i < 0) return undefined;
     const project: Project = { ...this.projects[i], ...patch, updatedAt: new Date().toISOString().split('T')[0] };
     this.projects[i] = project;
+    if (this.remote) {
+      this.saveRemote(id, this.toWrite(patch), `changes to “${project.name}”`);
+      return project;
+    }
     try {
       const created: Project[] = JSON.parse(localStorage.getItem(this.createdKey) || '[]');
       if (Array.isArray(created) && created.some(c => c.id === id)) {
@@ -215,6 +256,47 @@ export class PscMockDataService {
       }
     } catch { /* keep in memory only */ }
     return project;
+  }
+
+  /** Sends a change; the server's copy replaces ours when it answers, or ours is put back if it fails. */
+  private saveRemote(id: string, body: ProjectWrite, what: string): void {
+    if (!Object.keys(body).length) return;
+    const before = this.projects.find(p => p.id === id);
+    this.api
+      .updateProject(id, body)
+      .then(saved => this.replace(id, saved))
+      .catch(err => {
+        const i = this.projects.findIndex(p => p.id === id);
+        if (before && i >= 0) this.projects[i] = before;
+        this.notice.failed(what, err);
+      });
+  }
+
+  private replace(id: string, saved: StudioProject): void {
+    const i = this.projects.findIndex(p => p.id === id);
+    if (i >= 0) this.projects[i] = saved;
+  }
+
+  /** The app's Project fields that the API stores. */
+  private toWrite(patch: Partial<Omit<Project, 'id'>>): ProjectWrite {
+    const body: ProjectWrite = {};
+    if (patch.name !== undefined) body.name = patch.name;
+    if (patch.description !== undefined) body.description = patch.description;
+    if (patch.status !== undefined) body.status = patch.status;
+    if (patch.progress !== undefined) body.progress = patch.progress;
+    if (patch.tags !== undefined) body.tags = patch.tags;
+    if (patch.memoryAutoUpdate !== undefined) body.memoryAutoUpdate = patch.memoryAutoUpdate;
+    if (patch.jiraKey !== undefined) body.jiraKey = patch.jiraKey || null;
+    if (patch.adoProject !== undefined) body.adoProject = patch.adoProject || null;
+    if (patch.integrations !== undefined) body.integrations = patch.integrations;
+    if (patch.team !== undefined) body.memberIds = this.memberIdsFor(patch.team);
+    if (patch.ragCollections !== undefined) body.ragCollections = patch.ragCollections;
+    return body;
+  }
+
+  /** Project.team holds names; the API wants people's ids. Names that aren't in the directory are skipped. */
+  private memberIdsFor(names: string[]): string[] {
+    return names.map(n => this.teamMembers.find(m => m.name === n)?.id).filter((x): x is string => !!x);
   }
 
   /** Synchronous lookup, for places that only need a project's name/visuals. */

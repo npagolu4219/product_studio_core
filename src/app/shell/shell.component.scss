@@ -657,6 +657,16 @@
   button { flex-shrink: 0; padding: 5px 10px; border: 0; border-radius: 8px; background: rgba(255, 255, 255, .12); color: #fff; font: 800 12px 'Mulish', sans-serif; cursor: pointer; &:hover { background: rgba(255, 255, 255, .22); } }
   .psc-organizer-x { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; background: transparent; }
 }
+.psc-sync-toast > lucide-icon { color: #FBBF24; }
+.psc-sync-banner {
+  position: fixed; z-index: 1300; left: 50%; top: 16px; transform: translateX(-50%); width: max-content; max-width: min(640px, calc(100vw - 32px));
+  display: flex; align-items: center; gap: 10px; padding: 10px 10px 10px 14px; border-radius: 12px;
+  color: var(--psc-text-strong); background: var(--psc-surface); border: 1px solid rgb(217 119 6 / .45);
+  box-shadow: 0 14px 36px rgba(20, 16, 60, .18); font-size: 13px; line-height: 1.4;
+  > lucide-icon { flex-shrink: 0; color: var(--psc-warning); }
+  span { flex: 1; min-width: 0; }
+  button { flex-shrink: 0; padding: 6px 12px; border: 1px solid var(--psc-border); border-radius: 8px; background: var(--psc-surface); color: var(--psc-text-strong); font: 800 12px 'Mulish', sans-serif; cursor: pointer; &:hover { border-color: var(--psc-primary); } }
+}
 @media (prefers-reduced-motion: reduce) { .psc-settings-menu, .psc-organizer-toast { animation: none; } }
 
 

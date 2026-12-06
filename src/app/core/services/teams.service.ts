@@ -1,6 +1,9 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { Team, TeamMember } from '../models/psc.models';
 import { PscMockDataService } from './psc-mock-data.service';
+import { StudioApiService } from './studio/studio-api.service';
+import type { StudioPerson, StudioTeam } from './studio/studio-api.models';
+import { SyncNoticeService } from './studio/sync-notice.service';
 
 const STORAGE_KEY = 'psc.teams.v1';
 
@@ -14,12 +17,23 @@ export type TeamInput = Pick<Team, 'name' | 'description' | 'memberIds' | 'proje
 
 /**
  * People and teams (Teams page). Teams are assigned to projects, and people or whole teams
- * can be added to a chat from the prompt bar's Team Collaboration. Frontend only (localStorage).
+ * can be added to a chat from the prompt bar's Team Collaboration.
+ *
+ * With the studio API, the server holds them: changes show at once, are saved in the background, and are undone
+ * (with a message) if the save fails. Without it, they're kept in this browser (localStorage) as before.
  */
 @Injectable({ providedIn: 'root' })
 export class TeamsService {
   private readonly data = inject(PscMockDataService);
-  private readonly state = signal<TeamsState>(this.load());
+  private readonly api = inject(StudioApiService);
+  private readonly notice = inject(SyncNoticeService);
+  private readonly remote = this.api.enabled;
+  private readonly state = signal<TeamsState>(this.remote ? { members: [], teams: [] } : this.load());
+
+  /** API mode: the server's people and teams (called by StudioBootstrapService before the first screen). */
+  hydrate(people: StudioPerson[], teams: StudioTeam[]): void {
+    this.state.set({ members: [...people], teams: [...teams] });
+  }
 
   readonly members = computed(() => this.state().members);
   readonly teams = computed(() => this.state().teams);
@@ -51,51 +65,105 @@ export class TeamsService {
 
   // ── People ──
   addMember(input: MemberInput): TeamMember {
-    const member: TeamMember = { id: `m-${Date.now().toString(36)}`, avatar: initials(input.name), assignedStories: 0, ...clean(input) };
-    this.patch(s => ({ ...s, members: [...s.members, member] }));
+    const c = clean(input);
+    const member: TeamMember = { id: this.newId('m'), avatar: initials(input.name), assignedStories: 0, ...c };
+    this.sync(
+      s => ({ ...s, members: [...s.members, member] }),
+      () => this.api.createPerson({ id: member.id, ...c }),
+      (s, saved) => ({ ...s, members: s.members.map(m => (m.id === member.id ? saved : m)) }),
+      `${c.name}`
+    );
     return member;
   }
 
   updateMember(id: string, input: MemberInput): void {
-    this.patch(s => ({ ...s, members: s.members.map(m => (m.id === id ? { ...m, ...clean(input), avatar: initials(input.name) } : m)) }));
+    const c = clean(input);
+    this.sync(
+      s => ({ ...s, members: s.members.map(m => (m.id === id ? { ...m, ...c, avatar: initials(input.name) } : m)) }),
+      () => this.api.updatePerson(id, c),
+      (s, saved) => ({ ...s, members: s.members.map(m => (m.id === id ? saved : m)) }),
+      `changes to ${c.name}`
+    );
   }
 
   /** Removes a person and takes them out of every team. */
   removeMember(id: string): void {
-    this.patch(s => ({
-      members: s.members.filter(m => m.id !== id),
-      teams: s.teams.map(t => ({ ...t, memberIds: t.memberIds.filter(x => x !== id) }))
-    }));
+    const name = this.member(id)?.name ?? 'that person';
+    this.sync(
+      s => ({
+        members: s.members.filter(m => m.id !== id),
+        teams: s.teams.map(t => ({ ...t, memberIds: t.memberIds.filter(x => x !== id) }))
+      }),
+      () => this.api.removePerson(id),
+      null,
+      `removing ${name}`
+    );
   }
 
   // ── Teams ──
   addTeam(input: TeamInput): Team {
-    const team: Team = { id: `team-${Date.now().toString(36)}`, createdAt: new Date().toISOString(), ...input, name: input.name.trim(), description: input.description.trim() };
-    this.patch(s => ({ ...s, teams: [...s.teams, team] }));
+    const team: Team = { id: this.newId('team'), createdAt: new Date().toISOString(), ...input, name: input.name.trim(), description: input.description.trim() };
+    this.sync(
+      s => ({ ...s, teams: [...s.teams, team] }),
+      () => this.api.createTeam({ id: team.id, name: team.name, description: team.description, memberIds: team.memberIds, projectIds: team.projectIds }),
+      (s, saved) => ({ ...s, teams: s.teams.map(t => (t.id === team.id ? saved : t)) }),
+      `the team “${team.name}”`
+    );
     return team;
   }
 
   updateTeam(id: string, input: TeamInput): void {
-    this.patch(s => ({ ...s, teams: s.teams.map(t => (t.id === id ? { ...t, ...input, name: input.name.trim(), description: input.description.trim() } : t)) }));
+    const next = { ...input, name: input.name.trim(), description: input.description.trim() };
+    this.sync(
+      s => ({ ...s, teams: s.teams.map(t => (t.id === id ? { ...t, ...next } : t)) }),
+      () => this.api.updateTeam(id, next),
+      (s, saved) => ({ ...s, teams: s.teams.map(t => (t.id === id ? saved : t)) }),
+      `changes to “${next.name}”`
+    );
   }
 
   removeTeam(id: string): void {
-    this.patch(s => ({ ...s, teams: s.teams.filter(t => t.id !== id) }));
+    const name = this.team(id)?.name ?? 'the team';
+    this.sync(s => ({ ...s, teams: s.teams.filter(t => t.id !== id) }), () => this.api.removeTeam(id), null, `deleting “${name}”`);
   }
 
   /** Assign a team to a project, or take it off. */
   toggleProject(teamId: string, projectId: string): void {
-    this.patch(s => ({
-      ...s,
-      teams: s.teams.map(t => t.id !== teamId ? t : {
-        ...t,
-        projectIds: t.projectIds.includes(projectId) ? t.projectIds.filter(p => p !== projectId) : [...t.projectIds, projectId]
-      })
-    }));
+    const team = this.team(teamId);
+    if (!team) return;
+    const projectIds = team.projectIds.includes(projectId) ? team.projectIds.filter(p => p !== projectId) : [...team.projectIds, projectId];
+    this.sync(
+      s => ({ ...s, teams: s.teams.map(t => (t.id !== teamId ? t : { ...t, projectIds })) }),
+      () => this.api.updateTeam(teamId, { projectIds }),
+      (s, saved) => ({ ...s, teams: s.teams.map(t => (t.id === teamId ? saved : t)) }),
+      `“${team.name}” on that project`
+    );
+  }
+
+  /**
+   * Applies a change at once. Locally it's persisted to this browser. With the API it's sent to the server; the
+   * server's copy replaces ours when it answers (`saved`), and the state is put back if the call fails.
+   */
+  private sync<T>(change: (s: TeamsState) => TeamsState, call: () => Promise<T>, saved: ((s: TeamsState, result: T) => TeamsState) | null, what: string): void {
+    const before = this.state();
+    this.patch(change);
+    if (!this.remote) return;
+    call()
+      .then(result => { if (saved) this.state.update(s => saved(s, result)); })
+      .catch(err => {
+        this.state.set(before);
+        this.notice.failed(what, err);
+      });
+  }
+
+  /** New ids: uuids for the API (the server keeps them), short local ids otherwise. */
+  private newId(prefix: string): string {
+    return this.remote ? crypto.randomUUID() : `${prefix}-${Date.now().toString(36)}`;
   }
 
   private patch(fn: (s: TeamsState) => TeamsState): void {
     this.state.update(fn);
+    if (this.remote) return;
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(this.state())); } catch { /* keep in memory */ }
   }
 

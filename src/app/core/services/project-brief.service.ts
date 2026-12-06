@@ -1,6 +1,9 @@
 import { Injectable, inject, signal } from '@angular/core';
 import { PROJECT_INTERVIEW, InterviewQuestion, interviewQuestion } from '../constants/project-interview';
 import { ProductMemoryService } from './product-memory.service';
+import { StudioApiService } from './studio/studio-api.service';
+import type { StudioBriefAnswer } from './studio/studio-api.models';
+import { SyncNoticeService } from './studio/sync-notice.service';
 
 const STORAGE_KEY = 'psc.project-brief.v1';
 
@@ -25,7 +28,16 @@ interface BriefState {
 @Injectable({ providedIn: 'root' })
 export class ProjectBriefService {
   private readonly memory = inject(ProductMemoryService);
-  private readonly state = signal<BriefState>(this.load());
+  private readonly api = inject(StudioApiService);
+  private readonly notice = inject(SyncNoticeService);
+  /** Answers are saved through the studio API when the build has one; otherwise in this browser. */
+  private readonly remote = this.api.enabled;
+  private readonly state = signal<BriefState>(this.remote ? { answers: {}, memoryIds: this.load().memoryIds } : this.load());
+
+  /** API mode: the server's answers (called by StudioBootstrapService before the first screen). */
+  hydrate(briefs: Record<string, StudioBriefAnswer[]>): void {
+    this.state.update(s => ({ ...s, answers: { ...briefs } }));
+  }
 
   answers(projectId: string | null | undefined): BriefAnswer[] {
     return projectId ? this.state().answers[projectId] ?? [] : [];
@@ -45,8 +57,14 @@ export class ProjectBriefService {
 
   /** Records an answer (empty string = skipped). Answering again replaces the earlier answer. */
   record(projectId: string, questionId: string, answer: string): void {
-    const list = this.answers(projectId).filter(a => a.questionId !== questionId);
+    const before = this.answers(projectId);
+    const list = before.filter(a => a.questionId !== questionId);
     this.patch(s => ({ ...s, answers: { ...s.answers, [projectId]: [...list, { questionId, answer: answer.trim(), at: new Date().toISOString() }] } }));
+    if (!this.remote) return;
+    this.api.putBrief(projectId, questionId, answer.trim()).catch(err => {
+      this.patch(s => ({ ...s, answers: { ...s.answers, [projectId]: before } }));
+      this.notice.failed('your answer', err);
+    });
   }
 
   /** "Users: Consumers (B2C), Small businesses" lines, in interview order. */
@@ -79,7 +97,8 @@ export class ProjectBriefService {
     const next = fn(this.state());
     this.state.set(next);
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+      // With the API the answers live on the server; only the Product Memory links stay in this browser.
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(this.remote ? { answers: {}, memoryIds: next.memoryIds } : next));
     } catch {
       /* storage unavailable: keep in-memory state */
     }

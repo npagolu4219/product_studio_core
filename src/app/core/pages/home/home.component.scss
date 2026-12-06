@@ -929,3 +929,10 @@
   .psc-pp-backdrop.overlay { inset: 0; }
 }
 @media (prefers-reduced-motion: reduce) { .psc-pp-chats { scroll-behavior: auto; } }
+
+// Answers from the AAVA AI platform: which model answered, and any retrieved sources.
+.psc-message-via { margin-left: 6px; color: var(--psc-text-subtle); font-weight: 600; font-size: 11px; }
+.psc-message-sources {
+  display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0; padding: 0; list-style: none;
+  li { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border: 1px solid var(--psc-border); border-radius: 999px; font-size: 11.5px; color: var(--psc-text-secondary); }
+}

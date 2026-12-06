@@ -12,6 +12,8 @@ import { AiMessage, Artifact, Conversation, PdlcPhaseId, Project, ProjectLifecyc
 import { TeamsService } from '../../services/teams.service';
 import { TourId, TourService } from '../../services/tour.service';
 import { ClarifyQuestion, ClarifyRequest, clarifyOf, clarifySummary } from '../../constants/clarify-questions';
+import { SyncNoticeService } from '../../services/studio/sync-notice.service';
+import { StudioApiService } from '../../services/studio/studio-api.service';
 import { ChatMode, InterviewAsk, NextStep, interviewOf, nextStepsOf } from '../../constants/project-interview';
 import { PDLC_PHASES, PdlcDeliverable, PdlcPhase, pdlcPhase } from '../../constants/pdlc';
 import { ProjectLifecycleService } from '../../services/project-lifecycle.service';
@@ -92,6 +94,52 @@ export class HomeComponent implements OnInit, AfterViewChecked, OnDestroy {
   @ViewChild('homeRoot') private homeRoot?: ElementRef<HTMLElement>;
   @ViewChild('fileInput') private fileInput?: ElementRef<HTMLInputElement>;
 
+  /** Workspace load / save problems from the studio API (the landing adapts when the workspace couldn't load). */
+  readonly sync = inject(SyncNoticeService);
+
+  private readonly studioApi = inject(StudioApiService);
+
+  /** The model answering chat, drafts and Refine; null when the AI platform isn't configured. */
+  get aiModel(): string | null {
+    const ai = this.studioApi.ai();
+    return ai?.enabled ? ai.model ?? ai.provider : null;
+  }
+
+  /** Retrieval settings when the server searches documents for chat answers. */
+  get retrieval(): { mode: 'HYBRID' | 'STRICT' | null; defaultCollections: string[] } | null {
+    const r = this.studioApi.ai()?.retrieval;
+    return r?.enabled ? r : null;
+  }
+
+  ragEditing = false;
+  ragDraft = '';
+  ragError = '';
+
+  editRag(): void {
+    this.ragDraft = (this.workspaceProject?.ragCollections ?? []).join(', ');
+    this.ragError = '';
+    this.ragEditing = true;
+  }
+
+  /** Saves the project's collections (checked like the server does; the server has the final say). */
+  saveRag(): void {
+    const p = this.workspaceProject;
+    if (!p) return;
+    const names = [...new Set(this.ragDraft.split(',').map(n => n.trim()).filter(Boolean))];
+    const bad = names.find(n => !/^[A-Za-z0-9][A-Za-z0-9._-]{1,61}[A-Za-z0-9]$/.test(n));
+    if (bad) { this.ragError = `“${bad}” isn’t a valid collection name: use 3–63 letters, digits, dots, dashes or underscores.`; return; }
+    if (names.length > 10) { this.ragError = 'Use at most 10 collections.'; return; }
+    this.mockData.updateProject(p.id, { ragCollections: names });
+    this.ragEditing = false;
+  }
+
+  /** Provenance of an answer from the AI platform (model, execution id, retrieved sources), if it is one. */
+  aiMeta(m: AiMessage): {
+    provider: string; model: string | null; executionId: string; sources: { title: string; snippet: string }[];
+    retrieval?: { used: boolean; collections: string[]; mode: string | null } | null;
+  } | null {
+    return (m.metadata?.['ai'] as ReturnType<HomeComponent['aiMeta']>) ?? null;
+  }
   private readonly destroyRef = inject(DestroyRef);
   readonly canvas = inject(ArtifactCanvasService);
   private shouldScroll = false;
@@ -556,7 +604,8 @@ export class HomeComponent implements OnInit, AfterViewChecked, OnDestroy {
     // Chat once the chat has started or another tab is there to switch back from.
     const docs = this.projectDocuments.length;
     const tabs: { id: ProjectTab; label: string; icon: string; badge?: string }[] = [];
-    if (this.contextCount) tabs.push({ id: 'context', label: 'Context', icon: 'layers', badge: String(this.contextCount) });
+    // Context also holds Document search, so it's there whenever the server searches documents for chat.
+    if (this.contextCount || this.retrieval) tabs.push({ id: 'context', label: 'Context', icon: 'layers', ...(this.contextCount ? { badge: String(this.contextCount) } : {}) });
     if (docs) tabs.push({ id: 'documents', label: 'Documents', icon: 'file-text', badge: String(docs) });
     if (tabs.length || this.conversationStarted) tabs.unshift({ id: 'chat', label: 'Chat', icon: 'message-square' });
     return tabs;
@@ -962,7 +1011,7 @@ export class HomeComponent implements OnInit, AfterViewChecked, OnDestroy {
     this.openMenu = null;
     this.isRefining = true;
     this.refiner
-      .refine(text, 'improve', { artifactId: this.selectedArtifact, contextNames })
+      .refine(text, 'improve', { artifactId: this.selectedArtifact, contextNames, projectId: this.activeConversation?.projectId ?? this.selectedProjectId })
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: refined => {
@@ -971,9 +1020,9 @@ export class HomeComponent implements OnInit, AfterViewChecked, OnDestroy {
           this.isRefining = false;
           this.focusPrompt(true);
         },
-        error: () => {
+        error: (err: unknown) => {
           this.isRefining = false;
-          this.voiceMessage = 'Couldn’t refine the prompt. Please try again.';
+          this.voiceMessage = `Couldn’t refine the prompt. ${err instanceof Error ? err.message : 'Please try again.'}`;
         }
       });
   }

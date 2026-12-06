@@ -1,6 +1,8 @@
-import { Injectable, signal } from '@angular/core';
+import { Injectable, inject, signal } from '@angular/core';
 import { PdlcPhaseId, ProjectLifecycle } from '../models/psc.models';
 import { PDLC_ORDER, pdlcPhase } from '../constants/pdlc';
+import { StudioApiService } from './studio/studio-api.service';
+import { SyncNoticeService } from './studio/sync-notice.service';
 
 const STORAGE_KEY = 'psc.project-lifecycle.v1';
 
@@ -78,11 +80,20 @@ function seed(): Record<string, ProjectLifecycle> {
 /**
  * Each project's product development lifecycle: phases in scope, the current phase, phase targets and the
  * evaluation plan (success metrics, review cadence, criteria). Set in the New Project wizard, advanced from
- * the project workspace, and fed to chats as context. Frontend only (localStorage).
+ * the project workspace, and fed to chats as context. Saved through the studio API when the build has one;
+ * otherwise kept in this browser (localStorage).
  */
 @Injectable({ providedIn: 'root' })
 export class ProjectLifecycleService {
-  private readonly state = signal<Record<string, ProjectLifecycle>>({ ...seed(), ...this.read() });
+  private readonly api = inject(StudioApiService);
+  private readonly notice = inject(SyncNoticeService);
+  private readonly remote = this.api.enabled;
+  private readonly state = signal<Record<string, ProjectLifecycle>>(this.remote ? {} : { ...seed(), ...this.read() });
+
+  /** API mode: the server's lifecycles (called by StudioBootstrapService before the first screen). */
+  hydrate(lifecycles: Record<string, ProjectLifecycle>): void {
+    this.state.set({ ...lifecycles });
+  }
 
   /** Read-only view (signal) for templates and computed values. */
   readonly all = this.state.asReadonly();
@@ -129,7 +140,21 @@ export class ProjectLifecycleService {
   }
 
   private patch(projectId: string, lifecycle: ProjectLifecycle): void {
+    const before = this.state()[projectId];
     this.state.update(s => ({ ...s, [projectId]: lifecycle }));
+    if (this.remote) {
+      this.api
+        .putLifecycle(projectId, lifecycle)
+        .then(saved => this.state.update(s => ({ ...s, [projectId]: saved })))
+        .catch(err => {
+          this.state.update(s => {
+            const { [projectId]: _drop, ...rest } = s;
+            return before ? { ...rest, [projectId]: before } : rest;
+          });
+          this.notice.failed('the project lifecycle', err);
+        });
+      return;
+    }
     try {
       const stored = this.read();
       localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...stored, [projectId]: lifecycle }));

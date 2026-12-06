@@ -214,8 +214,8 @@
         </label>
       </div>
       <label class="tm-field">
-        <span>Email <em>(optional)</em></span>
-        <input class="tm-input" name="memail" type="email" [(ngModel)]="memberForm.email" placeholder="name@company.com" autocomplete="off">
+        <span>Email <em *ngIf="!emailRequired">(optional)</em></span>
+        <input class="tm-input" name="memail" type="email" [required]="emailRequired" [(ngModel)]="memberForm.email" placeholder="name@company.com" autocomplete="off">
       </label>
       <label class="tm-field">
         <span>Skills <em>comma separated</em></span>

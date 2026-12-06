@@ -243,6 +243,12 @@ const GENERIC_SECTIONS: Partial<Record<Artifact['type'], [string, string[]][]>> 
  * @param context Product Memory items the chat is grounded in ("Decision — Adopt Stripe …"); listed in a final
  *                section so readers can trace where the draft's assumptions came from.
  */
+/** A document from sections written elsewhere (the AI): the same title, Request line and sources as a template draft. */
+export function composeArtifactContent(title: string, prompt: string, body: string, context: string[] = []): string {
+  const sources = context.length ? `\n\n${section('📚 GROUNDED IN CONTEXT', context.map(c => `  • ${c}`))}` : '';
+  return `${title}\nRequest: “${prompt}”\n\n${body.trim()}${sources}`;
+}
+
 export function buildArtifactContent(type: Artifact['type'], title: string, prompt: string, context: string[] = []): string {
   const header = `${title}\nRequest: “${prompt}”\n`;
   const sources = context.length ? `\n\n${section('📚 GROUNDED IN CONTEXT', context.map(c => `  • ${c}`))}` : '';

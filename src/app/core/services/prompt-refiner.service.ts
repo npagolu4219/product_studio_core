@@ -1,6 +1,7 @@
-import { Injectable } from '@angular/core';
-import { Observable, delay, of } from 'rxjs';
-import { getArtifactLabel, isChatMode } from '../constants/artifact-options';
+import { Injectable, inject } from '@angular/core';
+import { Observable, delay, from, map, of } from 'rxjs';
+import { getArtifactLabel, isChatMode, toArtifactType } from '../constants/artifact-options';
+import { StudioApiService } from './studio/studio-api.service';
 
 export type RefineMode = 'improve' | 'detailed' | 'concise' | 'structured';
 
@@ -14,6 +15,8 @@ export interface RefineOption {
 export interface RefineContext {
   artifactId: string;
   contextNames: string[];
+  /** The project the prompt is for; the AI uses its facts. */
+  projectId?: string | null;
 }
 
 export const REFINE_OPTIONS: RefineOption[] = [
@@ -55,13 +58,18 @@ const FILLER = [
 ];
 
 /**
- * Rewrites the user's prompt into a clearer, artifact-aware request.
- * Mock implementation (deterministic, client-side) until the refine endpoint is available;
- * keep the Observable signature so the API call can drop in without UI changes.
+ * Rewrites the user's prompt into a clearer, artifact-aware request. With the AI platform configured it's done by
+ * the AI (POST /api/studio/ai/refine, grounded in the project); otherwise by the built-in rewrite below.
  */
 @Injectable({ providedIn: 'root' })
 export class PromptRefinerService {
+  private readonly api = inject(StudioApiService);
+
   refine(text: string, mode: RefineMode, context: RefineContext): Observable<string> {
+    if (this.api.ai()?.enabled) {
+      const target = isChatMode(context.artifactId) ? 'chat' : toArtifactType(context.artifactId);
+      return from(this.api.aiRefine({ text, target, contextNames: context.contextNames.slice(0, 20), projectId: context.projectId ?? undefined })).pipe(map(r => r.text));
+    }
     return of(this.rewrite(text, mode, context)).pipe(delay(650));
   }
 

@@ -16,6 +16,8 @@ export interface Project {
   adoProject?: string;
   /** Organise this project's chat activity into Product Memory automatically (daily, when there are new chats). */
   memoryAutoUpdate?: boolean;
+  /** Vector-store collections the project's chat searches (AI retrieval). Empty = the server's default. */
+  ragCollections?: string[];
 }
 
 export interface AiMessage {

@@ -1,10 +1,12 @@
-import { Component, HostListener, inject } from '@angular/core';
+import { Component, HostListener, effect, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
 import { LucideAngularModule } from 'lucide-angular';
 import { Project, Team, TeamMember } from '../../models/psc.models';
 import { TeamsService } from '../../services/teams.service';
+import { StudioApiService } from '../../services/studio/studio-api.service';
+import { SyncNoticeService } from '../../services/studio/sync-notice.service';
 import { PscMockDataService } from '../../services/psc-mock-data.service';
 import { initials, projectGradient } from '../../constants/project-visuals';
 
@@ -25,6 +27,8 @@ interface MemberForm { name: string; role: string; email: string; skills: string
   styleUrl: './teams.component.scss'
 })
 export class TeamsComponent {
+  /** With the studio API every person is an account, so an email is needed. */
+  readonly emailRequired = inject(StudioApiService).enabled;
   readonly teamsSvc = inject(TeamsService);
   private readonly data = inject(PscMockDataService);
   private readonly router = inject(Router);
@@ -46,6 +50,17 @@ export class TeamsComponent {
   formError = '';
   toast = '';
   private toastTimer = 0;
+  private readonly sync = inject(SyncNoticeService);
+
+  constructor() {
+    // A save the server refused was undone: take back this page's "Added …" / "Saved …" so the two messages don't disagree.
+    effect(() => {
+      if (this.sync.saveError()) {
+        this.toast = '';
+        window.clearTimeout(this.toastTimer);
+      }
+    });
+  }
 
   get projects(): Project[] {
     return this.data.projects;
@@ -152,7 +167,8 @@ export class TeamsComponent {
   saveMember(): void {
     const f = this.memberForm;
     if (!f.name.trim()) { this.formError = 'Enter a name.'; return; }
-    if (f.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.email.trim())) { this.formError = 'Enter a valid email address, or leave it empty.'; return; }
+    if (this.emailRequired && !f.email.trim()) { this.formError = 'Enter their work email. Everyone in the workspace needs one to sign in.'; return; }
+    if (f.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.email.trim())) { this.formError = this.emailRequired ? 'Enter a valid email address.' : 'Enter a valid email address, or leave it empty.'; return; }
     const input = { name: f.name, role: f.role || 'Team member', email: f.email, skills: f.skills.split(','), availability: +f.availability || 0 };
     if (this.editingId) {
       this.teamsSvc.updateMember(this.editingId, input);

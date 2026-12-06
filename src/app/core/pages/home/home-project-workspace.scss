@@ -110,3 +110,16 @@
   .psc-pw-doc .psc-artifact-status { display: none; }
 }
 
+
+// Document search (AI retrieval collections)
+.psc-rag-line { margin: 0; color: var(--psc-text-secondary); font-size: 13px; line-height: 1.5; strong { color: var(--psc-text-strong); } }
+.psc-rag-form {
+  display: flex; flex-direction: column; gap: 6px;
+  label { color: var(--psc-text-secondary); font-size: 12.5px; }
+  input { padding: 8px 10px; border: 1px solid var(--psc-border-strong); border-radius: 9px; background: var(--psc-surface); color: var(--psc-text-strong); font: inherit; font-size: 13px; }
+  input:focus { outline: none; border-color: var(--psc-primary); box-shadow: 0 0 0 3px rgb(var(--psc-primary-rgb) / .15); }
+}
+.psc-rag-error { color: var(--psc-error); font-size: 12px; }
+.psc-rag-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+.psc-pw-card.psc-rag-card { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--psc-border); }

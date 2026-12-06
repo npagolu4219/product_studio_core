@@ -1,10 +1,14 @@
-import { Injectable, computed, inject } from '@angular/core';
+import { Injectable, computed, inject, signal } from '@angular/core';
+import { forkJoin } from 'rxjs';
 import { Artifact, ArtifactVersion, PdlcPhaseId } from '../models/psc.models';
 import { ConversationService } from './conversation.service';
 import { PscMockDataService } from './psc-mock-data.service';
 import { buildArtifactContent } from '../constants/artifact-content';
 import { getArtifactOption } from '../constants/artifact-options';
 import { CURRENT_USER } from '../constants/current-user';
+import { PrdApiService } from './product-api/prd-api.service';
+import { PrdRevision, PrdSummary } from './product-api/prd-api.models';
+import { prdToDocument } from './product-api/prd-document';
 
 export type RepoStatus = Artifact['status'];
 
@@ -12,8 +16,15 @@ export type RepoStatus = Artifact['status'];
 export interface RepoDoc {
   /** Stable key, used in the URL (?doc=…). */
   key: string;
-  /** 'chat' = generated in a conversation; 'library' = published before (sample history), not tied to a chat. */
-  source: 'chat' | 'library';
+  /**
+   * 'chat' = generated in a conversation; 'library' = published before (sample history), not tied to a chat;
+   * 'api' = a PRD from the Product Studio API (the PRD service).
+   */
+  source: 'chat' | 'library' | 'api';
+  /** PRD service id (source 'api'). */
+  remoteId?: number;
+  /** The original request (source 'api'), shown above the document. */
+  prompt?: string | null;
   projectId: string | null;
   type: Artifact['type'];
   /** Artifact option id (route segment in /psc/home/:artifact). */
@@ -78,7 +89,19 @@ const LIBRARY: Seed[] = [
 export class ArtifactRepositoryService {
   private readonly conversations = inject(ConversationService);
   private readonly mockData = inject(PscMockDataService);
+  private readonly prdApi = inject(PrdApiService);
   private readonly library: RepoDoc[] = this.buildLibrary();
+
+  // ── PRD service (Product Studio API) ──
+  /** Whether this build talks to the PRD service at all. */
+  readonly remoteEnabled = this.prdApi.enabled;
+  readonly remoteUrl = this.prdApi.baseUrl;
+  readonly remoteState = signal<'idle' | 'loading' | 'ready' | 'error'>('idle');
+  readonly remoteError = signal('');
+  /** PRDs from the service. Content and versions are filled in when a PRD is opened. */
+  private readonly remoteDocs = signal<RepoDoc[]>([]);
+  /** Per document key: whether its content has loaded. */
+  readonly remoteDetail = signal<Record<string, { state: 'loading' | 'ready' | 'error'; error?: string }>>({});
 
   readonly docs = computed<RepoDoc[]>(() => {
     const fromChats: RepoDoc[] = [];
@@ -112,8 +135,93 @@ export class ArtifactRepositoryService {
         });
       }
     }
-    return [...fromChats, ...this.library].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    return [...fromChats, ...this.library, ...this.remoteDocs()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   });
+
+  /** Loads the list of PRDs from the service (once; pass force to refresh). */
+  loadRemote(force = false): void {
+    if (!this.remoteEnabled || this.remoteState() === 'loading' || (this.remoteState() === 'ready' && !force)) return;
+    this.remoteState.set('loading');
+    this.remoteError.set('');
+    this.prdApi.list().subscribe({
+      next: list => {
+        // A refresh starts clean: each PRD's content and versions reload when it's opened.
+        this.remoteDetail.set({});
+        this.remoteDocs.set(list.map(s => this.fromSummary(s)));
+        this.remoteState.set('ready');
+      },
+      error: (err: Error) => {
+        this.remoteError.set(err.message);
+        this.remoteState.set('error');
+      }
+    });
+  }
+
+  /** Loads a PRD's content and versions, the first time it's opened (or again after an error). */
+  loadRemoteDetail(key: string): void {
+    const doc = this.remoteDocs().find(d => d.key === key);
+    const state = this.remoteDetail()[key]?.state;
+    if (!doc || doc.remoteId == null || state === 'loading' || state === 'ready') return;
+    this.setDetail(key, { state: 'loading' });
+    forkJoin({ current: this.prdApi.document(doc.remoteId), history: this.prdApi.history(doc.remoteId) }).subscribe({
+      next: ({ current, history }) => {
+        this.remoteDocs.update(list => list.map(d => (d.key === key ? this.withContent(d, current, history) : d)));
+        this.setDetail(key, { state: 'ready' });
+      },
+      error: (err: Error) => this.setDetail(key, { state: 'error', error: err.message })
+    });
+  }
+
+  private setDetail(key: string, value: { state: 'loading' | 'ready' | 'error'; error?: string }): void {
+    this.remoteDetail.update(m => ({ ...m, [key]: value }));
+  }
+
+  /** A list entry, before its content has loaded. */
+  private fromSummary(s: PrdSummary): RepoDoc {
+    const title = s.promptTitle?.trim() || 'Untitled PRD';
+    const at = toIso(s.createdAt);
+    const latest: Artifact = {
+      id: apiKey(s.referenceId), type: 'prd', title, content: '', status: 'draft', version: 1,
+      createdAt: at, updatedAt: at, projectId: '', tags: ['prd-service']
+    };
+    return {
+      key: apiKey(s.referenceId),
+      source: 'api',
+      remoteId: s.referenceId,
+      prompt: s.promptDescription,
+      projectId: null,
+      type: 'prd',
+      optionId: getArtifactOption('prd')?.id ?? 'prd',
+      title,
+      latest,
+      status: 'draft',
+      version: 1,
+      versions: [{ version: 1, content: '', savedAt: at, label: 'Version 1' }],
+      createdAt: at,
+      updatedAt: at,
+      author: 'PRD service',
+      phase: TYPE_PHASE.prd
+    };
+  }
+
+  /** The entry with its document and saved versions. The current document is the newest version. */
+  private withContent(d: RepoDoc, current: unknown, history: PrdRevision[]): RepoDoc {
+    const content = prdToDocument(current, d.title, d.prompt);
+    const saved = [...history].sort((a, b) => b.version - a.version);
+    const latestVersion = Math.max(1, ...saved.map(h => h.version));
+    const versions: ArtifactVersion[] = saved.length
+      ? saved.map(h => ({
+          version: h.version,
+          // The newest saved version is the current document; older ones come from their saved JSON.
+          content: h.version === latestVersion ? content : prdToDocument(h.revision, d.title, d.prompt),
+          savedAt: toIso(h.createdAt),
+          label: `Version ${h.version}${h.createdBy ? ` · ${h.createdBy}` : ''}`
+        }))
+      : [{ version: 1, content, savedAt: d.createdAt, label: 'Version 1' }];
+    const updatedAt = versions[0].savedAt > d.createdAt ? versions[0].savedAt : d.createdAt;
+    const latest: Artifact = { ...d.latest, content, version: latestVersion, updatedAt, history: versions };
+    return { ...d, latest, version: latestVersion, versions, updatedAt, author: saved[0]?.createdBy || d.author };
+  }
 
   find(key: string | null | undefined): RepoDoc | undefined {
     return key ? this.docs().find(d => d.key === key) : undefined;
@@ -165,4 +273,12 @@ export class ArtifactRepositoryService {
       };
     });
   }
+}
+
+const apiKey = (id: number) => `api-prd-${id}`;
+
+/** The API's local date-times have no zone ("2026-12-04T09:58:12.12345"); read them as local time. */
+function toIso(local: string): string {
+  const d = new Date(local);
+  return Number.isNaN(d.getTime()) ? local : d.toISOString();
 }

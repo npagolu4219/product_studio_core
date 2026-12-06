@@ -42,6 +42,9 @@
 .repo-pav { flex: 0 0 30px; height: 30px; display: grid; place-items: center; border-radius: 9px; color: #fff; font-size: 11px; font-weight: 800; }
 .repo-pav--all { background: var(--psc-gradient-brand); }
 .repo-pav--none { color: var(--psc-text-body); background: var(--psc-surface-3); }
+.repo-pav--api { color: var(--psc-primary-text); background: rgb(var(--psc-primary-rgb) / .1); }
+.repo-pwarn { flex-shrink: 0; color: var(--psc-warning); }
+.repo-prow--error small { color: var(--psc-warning); }
 .repo-ptext { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3;
   strong { color: var(--psc-text-strong); font-size: 12.5px; font-weight: 800; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   small { color: var(--psc-text-subtle); font-size: 10.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -257,3 +260,15 @@
   .repo-meta { grid-template-columns: 1fr 1fr; }
 }
 @media (prefers-reduced-motion: reduce) { .repo-detail, .repo-backdrop, .repo-toast { animation: none; } }
+
+// ── PRD service (Product Studio API) states ──
+.repo-spin { animation: repo-spin 1s linear infinite; }
+@keyframes repo-spin { to { transform: rotate(360deg); } }
+.repo-empty--error .repo-empty-icon { color: var(--psc-warning); background: rgb(217 119 6 / .1); }
+.repo-detail-state {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 16px 0; padding: 14px 16px;
+  color: var(--psc-text-body); font-size: 13px; background: var(--psc-surface-2, var(--psc-bg)); border: 1px solid var(--line); border-radius: 12px;
+  span { flex: 1; min-width: 180px; }
+}
+.repo-detail-state--error > lucide-icon { color: var(--psc-warning); }
+@media (prefers-reduced-motion: reduce) { .repo-spin { animation: none; } }

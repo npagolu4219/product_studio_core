@@ -1,4 +1,4 @@
-import { Component, DestroyRef, HostListener, OnInit, inject } from '@angular/core';
+import { Component, DestroyRef, HostListener, OnInit, effect, inject, untracked } from '@angular/core';
 import { CommonModule, Location } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
@@ -16,8 +16,8 @@ import { DocBlock, parseDoc, ParsedDoc, toMarkdown } from '../../utils/artifact-
 type StatusFilter = 'all' | RepoStatus;
 type GroupBy = 'phase' | 'type' | 'none';
 type SortBy = 'updated' | 'title' | 'status';
-/** 'all' = every project; 'none' = chats not filed in a project. */
-type ProjectScope = 'all' | 'none' | string;
+/** 'all' = every project; 'none' = chats not filed in a project; 'api' = PRDs from the PRD service. */
+type ProjectScope = 'all' | 'none' | 'api' | string;
 
 interface DocGroup { id: string; label: string; icon: string; docs: RepoDoc[]; }
 
@@ -76,16 +76,56 @@ export class RepositoryComponent implements OnInit {
   toast = '';
   private toastTimer = 0;
 
+  /** The PRD service (Product Studio API), when this build has one. */
+  readonly remoteEnabled = this.repo.remoteEnabled;
+  readonly remoteUrl = this.repo.remoteUrl;
+  readonly remoteState = this.repo.remoteState;
+  readonly remoteError = this.repo.remoteError;
+
+  constructor() {
+    // A PRD opened from a link before the list arrived: load its content once the list is in.
+    effect(() => {
+      if (this.repo.remoteState() === 'ready') untracked(() => this.ensureDetail());
+    });
+  }
+
   ngOnInit(): void {
+    this.repo.loadRemote();
     this.route.queryParamMap.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(q => {
       const project = q.get('project') ?? 'all';
-      this.project = project === 'none' || project === 'all' || this.mockData.findProject(project) ? project : 'all';
+      this.project = project === 'none' || project === 'all' || (project === 'api' && this.remoteEnabled) || this.mockData.findProject(project) ? project : 'all';
       const status = q.get('status') as StatusFilter | null;
       this.status = status && (status === 'all' || status in STATUS_META) ? status : 'all';
       const doc = q.get('doc');
       if (doc !== this.docKey) { this.detailTab = 'preview'; this.previewVersion = null; }
-      this.docKey = doc && this.repo.find(doc) ? doc : null;
+      // PRD service links stay open while the list loads.
+      this.docKey = doc && (this.repo.find(doc) || (this.remoteEnabled && doc.startsWith('api-'))) ? doc : null;
+      this.ensureDetail();
     });
+  }
+
+  /** PRD service documents load their content when opened. */
+  private ensureDetail(): void {
+    const d = this.selected;
+    if (d?.source === 'api') this.repo.loadRemoteDetail(d.key);
+  }
+
+  get remoteCount(): number { return this.repo.docs().filter(d => d.source === 'api').length; }
+
+  /** Load state of the open PRD service document ('ready' for every other source). */
+  get detailState(): { state: 'loading' | 'ready' | 'error'; error?: string } {
+    const d = this.selected;
+    if (d?.source !== 'api') return { state: 'ready' };
+    return this.repo.remoteDetail()[d.key] ?? { state: 'loading' };
+  }
+
+  refreshRemote(): void {
+    this.repo.loadRemote(true);
+  }
+
+  retryDetail(): void {
+    const d = this.selected;
+    if (d) this.repo.loadRemoteDetail(d.key);
   }
 
   // ── Projects column ──
@@ -106,14 +146,14 @@ export class RepositoryComponent implements OnInit {
 
   get allCount(): number { return this.repo.docs().length; }
   get allPublished(): number { return this.repo.docs().filter(d => d.published).length; }
-  get unfiledCount(): number { return this.repo.docs().filter(d => !d.projectId).length; }
+  get unfiledCount(): number { return this.repo.docs().filter(d => !d.projectId && d.source !== 'api').length; }
 
   get scopeProject(): Project | undefined {
     return this.project !== 'all' && this.project !== 'none' ? this.mockData.findProject(this.project) : undefined;
   }
 
   get scopeTitle(): string {
-    return this.project === 'all' ? 'All projects' : this.project === 'none' ? 'Not in a project' : this.scopeProject?.name ?? 'Project';
+    return this.project === 'all' ? 'All projects' : this.project === 'none' ? 'Not in a project' : this.project === 'api' ? 'PRD service' : this.scopeProject?.name ?? 'Project';
   }
 
   get scopePhase(): string | undefined {
@@ -132,7 +172,8 @@ export class RepositoryComponent implements OnInit {
   get scoped(): RepoDoc[] {
     const docs = this.repo.docs();
     if (this.project === 'all') return docs;
-    if (this.project === 'none') return docs.filter(d => !d.projectId);
+    if (this.project === 'none') return docs.filter(d => !d.projectId && d.source !== 'api');
+    if (this.project === 'api') return docs.filter(d => d.source === 'api');
     return docs.filter(d => d.projectId === this.project);
   }
 
@@ -197,6 +238,7 @@ export class RepositoryComponent implements OnInit {
   }
 
   projectName(d: RepoDoc): string {
+    if (d.source === 'api') return '';
     return d.projectId ? this.mockData.findProject(d.projectId)?.name ?? '' : '';
   }
 
@@ -237,7 +279,7 @@ export class RepositoryComponent implements OnInit {
 
   get parsed(): ParsedDoc | undefined {
     const d = this.selected, s = this.shown;
-    if (!d || !s) return undefined;
+    if (!d || !s || this.detailState.state !== 'ready') return undefined;
     const key = `${d.key}@${s.version}@${s.content.length}`;
     if (this.parsedCache?.key !== key) this.parsedCache = { key, doc: parseDoc(s.content, d.title) };
     return this.parsedCache.doc;

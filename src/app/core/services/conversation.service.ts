@@ -3,11 +3,12 @@ import { toSignal } from '@angular/core/rxjs-interop';
 import { BehaviorSubject, Observable, Subject, map, distinctUntilChanged } from 'rxjs';
 import { AiMessage, Artifact, ContextAttachment, Conversation } from '../models/psc.models';
 import { CHAT_ARTIFACT_ID, getArtifactLabel, isChatMode, toArtifactType } from '../constants/artifact-options';
-import { buildArtifactContent } from '../constants/artifact-content';
+import { buildArtifactContent, composeArtifactContent } from '../constants/artifact-content';
 import { ClarifyRequest, clarifyOf, clarifyQuestionsFor, clarifySummary } from '../constants/clarify-questions';
 import { ChatMode, INTERVIEW_NEXT_STEPS, InterviewAsk, InterviewQuestion, interviewOf, looksLikeQuestion } from '../constants/project-interview';
 import { ProjectBriefService } from './project-brief.service';
 import { PscMockDataService } from './psc-mock-data.service';
+import { StudioApiService } from './studio/studio-api.service';
 import { AGENT_ARTIFACTS, AGENT_KINDS, AgentIndexEntry, agentPhase, getAgent, phaseLabel } from '../constants/agent-catalog';
 
 export interface SendMessageOptions {
@@ -44,6 +45,7 @@ const PROGRESS_TICK_MS = 150;
 export class ConversationService {
   private readonly brief = inject(ProjectBriefService);
   private readonly projects = inject(PscMockDataService);
+  private readonly studioApi = inject(StudioApiService);
   private readonly conversationsSubject = new BehaviorSubject<Conversation[]>(this.load());
   private readonly pendingSubject = new BehaviorSubject<Set<string>>(new Set());
 
@@ -139,7 +141,22 @@ export class ConversationService {
     if (current && (current.agentId ?? null) !== (options.agentId ?? null)) this.update(conversationId, c => ({ ...c, agentId: options.agentId }));
 
     this.appendUser(conversationId, text);
+    // With the AI platform configured: plain chat is answered by it, and documents are written by it (the
+    // clarifying questions, versions and titles work as before; only the document content changes).
+    if (this.aiAnswersChat() && !getAgent(options.agentId)) {
+      if (isChatMode(options.artifactId)) {
+        this.scheduleAiReply(conversationId, async c => [await this.aiReply(c, text, options, 'chat')]);
+      } else {
+        this.scheduleAiReply(conversationId, async c => [await this.withAiDrafts(c, this.buildReply(c, text, options), options.draftPrompt ?? text, options)]);
+      }
+      return;
+    }
     this.scheduleReply(conversationId, c => [this.buildReply(c, text, options)]);
+  }
+
+  /** True when the server says chat answers come from the AI platform (GET /api/studio/ai/status). */
+  aiAnswersChat(): boolean {
+    return !!this.studioApi.ai()?.enabled;
   }
 
   // ── Guided mode: the AI learns the project one question at a time ──
@@ -249,10 +266,18 @@ export class ConversationService {
     if (!fromCard && looksLikeQuestion(text)) {
       this.setInterview(conversationId, message.id, { ...ask, status: 'paused' });
       this.appendUser(conversationId, text);
-      this.scheduleReply(conversationId, c => {
+      const q = { id: ask.questionId, label: '', text: ask.text, hint: ask.hint, options: ask.options, multi: ask.multi } as InterviewQuestion;
+      const reAsk = () => this.askMessage(q, ask.index, ask.total, 'Back to my question when you’re ready:');
+      if (this.aiAnswersChat()) {
+        this.scheduleAiReply(conversationId, async c => {
+          const answer = await this.aiReply(c, text, options, 'aside');
+          return [{ ...answer, metadata: { ...(answer.metadata ?? {}), guided: true } }, reAsk()];
+        });
+        return;
+      }
+      this.scheduleReply(conversationId, () => {
         const reply = this.asideReply(text, this.brief.lines(projectId), options);
-        const q = { id: ask.questionId, label: '', text: ask.text, hint: ask.hint, options: ask.options, multi: ask.multi } as InterviewQuestion;
-        return [{ ...this.aiBase(), content: reply, metadata: { guided: true } }, this.askMessage(q, ask.index, ask.total, 'Back to my question when you’re ready:')];
+        return [{ ...this.aiBase(), content: reply, metadata: { guided: true } }, reAsk()];
       });
       return;
     }
@@ -335,6 +360,91 @@ export class ConversationService {
       this.setPending(conversationId, false);
       this.replyArrived.next(conversationId);
     }, RESPONSE_DELAY_MS);
+  }
+
+  /**
+   * Like scheduleReply, for answers that come from the server: progress runs while the AI service works (it
+   * slows towards 95% instead of finishing on a timer), and the reply lands as soon as it arrives.
+   */
+  private scheduleAiReply(conversationId: string, produce: (c: Conversation) => Promise<AiMessage[]>): void {
+    const conversation = this.getConversation(conversationId);
+    if (!conversation) return;
+    this.setPending(conversationId, true);
+    const startedAt = Date.now();
+    const ticker = window.setInterval(() => {
+      const secs = (Date.now() - startedAt) / 1000;
+      const pct = Math.min(95, Math.round(95 * (1 - Math.exp(-secs / 6))));
+      this.generationProgress.update(p => ({ ...p, [conversationId]: pct }));
+    }, PROGRESS_TICK_MS);
+    void produce(conversation)
+      .then(messages => {
+        for (const m of messages) this.appendMessage(conversationId, { ...m, id: m.id || this.messageId('assistant'), timestamp: new Date().toISOString() });
+      })
+      .finally(() => {
+        window.clearInterval(ticker);
+        this.generationProgress.update(({ [conversationId]: _done, ...rest }) => rest);
+        this.setPending(conversationId, false);
+        this.replyArrived.next(conversationId);
+      });
+  }
+
+  /**
+   * Asks the AI platform (through the Product Studio API, which adds the project's facts). Sends the recent
+   * conversation as history. A failure becomes a reply that says what went wrong, so nothing is silently faked.
+   */
+  private async aiReply(c: Conversation, text: string, options: SendMessageOptions, kind: 'chat' | 'aside'): Promise<AiMessage> {
+    const turns = c.messages.filter(m => m.role !== 'event' && m.content.trim() && !m.metadata?.['aiError']);
+    // The newest turn is the message being answered; it goes as the prompt, not as history.
+    const history = turns.slice(0, -1).slice(-20).map(m => ({
+      role: m.role === 'user' ? 'user' as const : 'assistant' as const,
+      content: m.content.slice(0, 4000)
+    }));
+    try {
+      const res = await this.studioApi.aiChat({ projectId: c.projectId, prompt: text, history, contextNames: options.contextNames.slice(0, 20), kind });
+      return {
+        ...this.aiBase(),
+        content: res.answer,
+        metadata: { ai: { provider: res.provider, model: res.model, executionId: res.executionId, sources: res.sources, retrieval: res.retrieval ?? null } }
+      };
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : 'Unknown error.';
+      return {
+        ...this.aiBase(),
+        content: `I couldn’t get an answer from the AI service. ${reason}\n\nSend your message again to retry.`,
+        metadata: { aiError: true }
+      };
+    }
+  }
+
+  /**
+   * Replaces the template content of the drafts in `reply` with documents written by the AI. A revision sends the
+   * previous version for the AI to change. If the AI fails, the template draft stays and the reply says why.
+   */
+  private async withAiDrafts(c: Conversation, reply: AiMessage, request: string, options: SendMessageOptions): Promise<AiMessage> {
+    if (!reply.artifacts?.length) return reply; // e.g. clarifying questions first
+    const earlier = c.messages.flatMap(m => m.artifacts ?? []);
+    const artifacts: Artifact[] = [];
+    let ai: { provider: string; model: string | null; executionId: string } | null = null;
+    const failures: string[] = [];
+    for (const a of reply.artifacts) {
+      const previous = [...earlier].reverse().find(p => p.type === a.type && p.version === a.version - 1);
+      try {
+        const res = await this.studioApi.aiDraft({
+          projectId: c.projectId, type: a.type, request, current: previous?.content, contextNames: options.contextNames.slice(0, 20)
+        });
+        const content = composeArtifactContent(a.title, request, res.body, options.contextNames);
+        const history = a.history?.length ? [{ ...a.history[0], content }, ...a.history.slice(1)] : a.history;
+        artifacts.push({ ...a, content, history });
+        ai = { provider: res.provider, model: res.model, executionId: res.executionId };
+      } catch (err) {
+        failures.push(err instanceof Error ? err.message : 'Unknown error.');
+        artifacts.push(a);
+      }
+    }
+    const note = failures.length
+      ? `\n\n**The AI service didn’t write this draft.** ${failures[0]} It uses the built-in template instead; send your message again to retry.`
+      : '';
+    return { ...reply, content: reply.content + note, artifacts, metadata: { ...(reply.metadata ?? {}), ...(ai ? { ai: { ...ai, sources: [], retrieval: null } } : {}), ...(failures.length ? { aiError: true } : {}) } };
   }
 
   private aiBase(): AiMessage {

@@ -5,6 +5,7 @@ import { CommonModule, DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterOutlet, NavigationEnd } from '@angular/router';
 import { clearSignedIn } from '../core/constants/session';
+import { SyncNoticeService } from '../core/services/studio/sync-notice.service';
 import { BrandLogoComponent } from '../core/components/brand-logo/brand-logo.component';
 import { filter } from 'rxjs/operators';
 import { LucideAngularModule } from 'lucide-angular';
@@ -226,6 +227,12 @@ export class ShellComponent implements OnInit {
 
   /** "Moved to project · Undo" toast (chats can still be filed into projects from Home). */
   readonly organizer = inject(ChatOrganizerService);
+  /** Save failures (undone) and workspace load problems, from the studio API. */
+  readonly sync = inject(SyncNoticeService);
+
+  retryLoad(): void {
+    window.location.reload();
+  }
 
   /** Name of the project a chat belongs to (shown in search results). */
   projectName(c: Conversation): string {

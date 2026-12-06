@@ -196,6 +196,20 @@
   </button>
 </div>
 
+<!-- Studio API: the workspace couldn't load (the app opens without server data) -->
+<div class="psc-sync-banner" *ngIf="sync.loadError() as e" role="alert">
+  <lucide-icon name="triangle-alert" [size]="16"></lucide-icon>
+  <span><strong>Couldn’t load your workspace.</strong> {{ e }} Projects, teams and people will appear once it loads.</span>
+  <button type="button" (click)="retryLoad()">Try again</button>
+</div>
+
+<!-- Studio API: a change couldn't be saved and was undone -->
+<div class="psc-organizer-toast psc-sync-toast" *ngIf="sync.saveError() as e" role="alert">
+  <lucide-icon name="triangle-alert" [size]="15"></lucide-icon>
+  <span>{{ e }}</span>
+  <button type="button" class="psc-organizer-x" (click)="sync.dismiss()" aria-label="Dismiss"><lucide-icon name="x" [size]="13"></lucide-icon></button>
+</div>
+
 <!-- Feedback after moving a chat (with Undo) -->
 <div class="psc-organizer-toast" *ngIf="organizer.notice() as n" role="status" aria-live="polite">
   <lucide-icon name="folder-check" [size]="15"></lucide-icon>

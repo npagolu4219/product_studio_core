@@ -30,12 +30,22 @@
         <span class="repo-pcount" *ngIf="r.total">{{ r.total }}</span>
       </button>
 
-      <ng-container *ngIf="unfiledCount">
+      <ng-container *ngIf="unfiledCount || remoteEnabled">
         <div class="repo-plabel">Other</div>
-        <button type="button" class="repo-prow" [class.active]="project === 'none'" (click)="selectProject('none')" title="Documents from chats that aren't in a project">
+        <button type="button" class="repo-prow" *ngIf="unfiledCount" [class.active]="project === 'none'" (click)="selectProject('none')" title="Documents from chats that aren't in a project">
           <span class="repo-pav repo-pav--none"><lucide-icon name="message-square" [size]="14"></lucide-icon></span>
           <span class="repo-ptext"><strong>Not in a project</strong><small>From general chats</small></span>
           <span class="repo-pcount">{{ unfiledCount }}</span>
+        </button>
+        <!-- PRDs saved in the PRD service (Product Studio API) -->
+        <button type="button" class="repo-prow" *ngIf="remoteEnabled" [class.active]="project === 'api'" [class.repo-prow--error]="remoteState() === 'error'"
+          (click)="selectProject('api')" [title]="'PRDs from the PRD service at ' + remoteUrl">
+          <span class="repo-pav repo-pav--api"><lucide-icon name="database" [size]="14"></lucide-icon></span>
+          <span class="repo-ptext"><strong>PRD service</strong>
+            <small>{{ remoteState() === 'loading' ? 'Loading…' : remoteState() === 'error' ? 'Can’t connect' : remoteCount + (remoteCount === 1 ? ' PRD' : ' PRDs') }}</small>
+          </span>
+          <span class="repo-pcount" *ngIf="remoteState() === 'ready' && remoteCount">{{ remoteCount }}</span>
+          <lucide-icon class="repo-pwarn" *ngIf="remoteState() === 'error'" name="triangle-alert" [size]="14"></lucide-icon>
         </button>
       </ng-container>
     </nav>
@@ -54,6 +64,9 @@
         </p>
       </div>
       <div class="repo-head-actions">
+        <button type="button" class="repo-btn" *ngIf="project === 'api'" (click)="refreshRemote()" [disabled]="remoteState() === 'loading'">
+          <lucide-icon name="refresh-cw" [size]="14" [class.repo-spin]="remoteState() === 'loading'"></lucide-icon><span>Refresh</span>
+        </button>
         <a class="repo-btn" *ngIf="scopeProject as sp" [routerLink]="['/psc', 'home']" [queryParams]="{ project: sp.id }">
           <lucide-icon name="message-square" [size]="14"></lucide-icon><span>Open project chats</span>
         </a>
@@ -116,8 +129,8 @@
                 <ng-container *ngIf="project === 'all' && projectName(d)"> · {{ projectName(d) }}</ng-container>
               </span>
               <span class="repo-doc-source">
-                <lucide-icon [name]="d.source === 'chat' ? 'message-square' : 'history'" [size]="11"></lucide-icon>
-                {{ d.source === 'chat' ? d.conversationTitle : (d.published ? 'Published by ' : 'Edited by ') + d.author }}
+                <lucide-icon [name]="d.source === 'chat' ? 'message-square' : d.source === 'api' ? 'database' : 'history'" [size]="11"></lucide-icon>
+                {{ d.source === 'chat' ? d.conversationTitle : d.source === 'api' ? 'From the PRD service' : (d.published ? 'Published by ' : 'Edited by ') + d.author }}
               </span>
             </span>
             <span class="repo-doc-side">
@@ -129,8 +142,21 @@
         </div>
       </section>
 
+      <!-- PRD service: loading and connection problems -->
+      <div class="repo-empty" *ngIf="project === 'api' && remoteState() === 'loading' && !groups.length" role="status">
+        <span class="repo-empty-icon"><lucide-icon name="loader" [size]="26" class="repo-spin"></lucide-icon></span>
+        <h3>Loading PRDs…</h3>
+        <p>Fetching your documents from the PRD service.</p>
+      </div>
+      <div class="repo-empty repo-empty--error" *ngIf="remoteState() === 'error' && (project === 'api' || project === 'all')" role="alert">
+        <span class="repo-empty-icon"><lucide-icon name="triangle-alert" [size]="26"></lucide-icon></span>
+        <h3>Couldn’t load PRDs from the PRD service</h3>
+        <p>{{ remoteError() }}</p>
+        <button type="button" class="repo-btn" (click)="refreshRemote()"><lucide-icon name="refresh-cw" [size]="14"></lucide-icon>Try again</button>
+      </div>
+
       <!-- Empty states -->
-      <div class="repo-empty" *ngIf="!groups.length">
+      <div class="repo-empty" *ngIf="!groups.length && !(project === 'api' && remoteState() !== 'ready')">
         <span class="repo-empty-icon"><lucide-icon [name]="hasFilters ? 'search-x' : 'library'" [size]="26"></lucide-icon></span>
         <ng-container *ngIf="hasFilters; else noDocs">
           <h3>No documents match</h3>
@@ -138,11 +164,17 @@
           <button type="button" class="repo-btn" (click)="clearFilters()">Clear filters</button>
         </ng-container>
         <ng-template #noDocs>
+          <ng-container *ngIf="project === 'api'; else noChatDocs">
+            <h3>No PRDs yet</h3>
+            <p>PRDs you generate in the PRD service show up here.</p>
+          </ng-container>
+          <ng-template #noChatDocs>
           <h3>Nothing here yet</h3>
           <p>Documents you generate in {{ scopeProject ? scopeProject.name + '’s' : 'your' }} chats appear here — published ones are shared with the team.</p>
           <a class="repo-btn repo-btn--primary" [routerLink]="['/psc', 'home']" [queryParams]="scopeProject ? { project: scopeProject.id } : {}">
             <lucide-icon name="sparkles" [size]="14"></lucide-icon>Create the first document
           </a>
+          </ng-template>
         </ng-template>
       </div>
     </div>
@@ -178,7 +210,7 @@
     <dl class="repo-meta">
       <div><dt>Status</dt><dd><span class="repo-pill" [attr.data-status]="effectiveStatus(d)"><i class="repo-dot"></i>{{ d.published ? 'Published' : statusMeta[d.status].label }}</span></dd></div>
       <div><dt>Version</dt><dd>v{{ d.version }} · {{ d.versions.length }} saved</dd></div>
-      <div><dt>Project</dt><dd>{{ projectName(d) || 'Not in a project' }}</dd></div>
+      <div><dt>{{ d.source === 'api' ? 'Source' : 'Project' }}</dt><dd>{{ d.source === 'api' ? 'PRD service' : projectName(d) || 'Not in a project' }}</dd></div>
       <div><dt>Phase</dt><dd>{{ phaseLabel(d.phase) }}</dd></div>
       <div><dt>Updated</dt><dd>{{ d.updatedAt | date:'MMM d, y, h:mm a' }}</dd></div>
       <div><dt>{{ d.source === 'chat' ? 'Chat' : 'Author' }}</dt><dd class="repo-ellipsis" [title]="d.conversationTitle || d.author">{{ d.source === 'chat' ? d.conversationTitle : d.author }}</dd></div>
@@ -195,6 +227,16 @@
     </div>
 
     <div class="repo-detail-body">
+      <!-- PRD service documents: content loads when opened -->
+      <div class="repo-detail-state" *ngIf="detailState.state === 'loading'" role="status">
+        <lucide-icon name="loader" [size]="18" class="repo-spin"></lucide-icon>Loading the document…
+      </div>
+      <div class="repo-detail-state repo-detail-state--error" *ngIf="detailState.state === 'error'" role="alert">
+        <lucide-icon name="triangle-alert" [size]="18"></lucide-icon>
+        <span>{{ detailState.error }}</span>
+        <button type="button" class="repo-btn" (click)="retryDetail()">Try again</button>
+      </div>
+
       <!-- Reader -->
       <article class="repo-reader" *ngIf="detailTab === 'preview' && parsed as doc">
         <p class="repo-reader-ver" *ngIf="previewVersion != null">
@@ -220,7 +262,7 @@
       </article>
 
       <!-- Versions -->
-      <ol class="repo-versions" *ngIf="detailTab === 'versions'">
+      <ol class="repo-versions" *ngIf="detailTab === 'versions' && detailState.state === 'ready'">
         <li *ngFor="let v of d.versions" [class.current]="(shown?.version ?? 0) === v.version">
           <span class="repo-v-dot"></span>
           <div class="repo-v-body">

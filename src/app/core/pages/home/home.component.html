@@ -61,6 +61,36 @@
             <lucide-icon name="brain" [size]="13"></lucide-icon>Use this project’s memory
           </button>
         </section>
+
+        <!-- AI retrieval: which indexed document collections this project's chat searches -->
+        <section class="psc-pw-card psc-rag-card" *ngIf="retrieval as r" aria-labelledby="pp-rag">
+          <div class="psc-pw-card-head">
+            <h2 class="psc-pw-card-title" id="pp-rag">Document search <span>{{ r.mode === 'STRICT' ? 'answers only from documents' : 'documents + AI knowledge' }}</span></h2>
+            <button type="button" class="psc-pp-add" *ngIf="!ragEditing && workspaceProject" (click)="editRag()">Change</button>
+          </div>
+          <ng-container *ngIf="!ragEditing; else ragForm">
+            <p class="psc-rag-line" *ngIf="workspaceProject?.ragCollections?.length; else ragDefault">
+              Chat answers search <strong>{{ workspaceProject!.ragCollections!.join(', ') }}</strong>.
+            </p>
+            <ng-template #ragDefault>
+              <p class="psc-rag-line" *ngIf="r.defaultCollections.length; else ragNone">
+                Using the workspace default: <strong>{{ r.defaultCollections.join(', ') }}</strong>.
+              </p>
+            </ng-template>
+            <ng-template #ragNone><p class="psc-rag-line">No collections yet, so chat answers don’t search documents.</p></ng-template>
+          </ng-container>
+          <ng-template #ragForm>
+            <form class="psc-rag-form" (ngSubmit)="saveRag()">
+              <label for="rag-collections">Collections, separated by commas. Leave empty to use the workspace default.</label>
+              <input id="rag-collections" name="ragCollections" [(ngModel)]="ragDraft" placeholder="e.g. checkout-confluence, checkout-jira" autocomplete="off">
+              <small class="psc-rag-error" *ngIf="ragError" role="alert">{{ ragError }}</small>
+              <div class="psc-rag-actions">
+                <button type="button" class="psc-pp-link" (click)="ragEditing = false">Cancel</button>
+                <button type="submit" class="psc-pp-add">Save</button>
+              </div>
+            </form>
+          </ng-template>
+        </section>
       </div>
 
       <!-- Documents tab: everything drafted in this project's chats -->
@@ -137,8 +167,13 @@
           <article class="psc-message" *ngIf="message.role !== 'event'" [class.user-message]="message.role === 'user'">
             <div class="psc-message-avatar" *ngIf="message.role !== 'user'">✦</div>
             <div class="psc-message-body">
-              <div class="psc-message-author" *ngIf="message.role !== 'user'">{{ message.agentName }}</div>
+              <div class="psc-message-author" *ngIf="message.role !== 'user'">
+                {{ message.agentName }}<span class="psc-message-via" *ngIf="aiMeta(message) as ai" [title]="'Answered by the AAVA AI platform (' + ai.provider + '), execution ' + ai.executionId">· {{ ai.model || ai.provider }}<ng-container *ngIf="ai.retrieval?.used"> · searched {{ ai.retrieval!.collections.join(', ') }}{{ ai.retrieval!.mode === 'STRICT' ? ' only' : '' }}</ng-container></span>
+              </div>
               <p [innerHTML]="formatMessage(message.content)"></p>
+              <ul class="psc-message-sources" *ngIf="aiMeta(message)?.sources?.length" aria-label="Sources">
+                <li *ngFor="let src of aiMeta(message)!.sources" [title]="src.snippet"><lucide-icon name="file-text" [size]="12"></lucide-icon>{{ src.title }}</li>
+              </ul>
 
               <!-- Human in the loop: clarifying questions before a draft is generated -->
               <section class="psc-clarify" *ngIf="clarifyOf(message) as c" [class.done]="c.status !== 'pending'" [attr.aria-label]="'Questions before drafting the ' + getArtifactShortLabel(c.artifactId)">
@@ -249,6 +284,9 @@
               <lucide-icon name="message-circle" [size]="13"></lucide-icon>Chat
             </button>
           </div>
+          <span class="psc-mode-ai" *ngIf="aiModel as m" [title]="'Chat answers, drafts and Refine come from the AAVA AI platform (' + m + ')'">
+            <lucide-icon name="sparkles" [size]="12"></lucide-icon>{{ m }}
+          </span>
           <span class="psc-mode-note" *ngIf="openQuestion as oq; else modeHint">
             Question {{ oq.index }} of {{ oq.total }}
             <button type="button" class="psc-mode-skip" (click)="skipQuestion()" [disabled]="isTyping">Skip</button>
@@ -469,7 +507,13 @@
 
         <!-- Project cards -->
         <!-- No projects yet: first-run setup -->
-        <section class="psc-l-first" *ngIf="!hasProjects" aria-labelledby="first-title">
+        <!-- The workspace couldn't load: don't invite creating a "first" project (the shell banner explains) -->
+        <section class="psc-l-first psc-l-first--offline" *ngIf="!hasProjects && sync.loadError()" aria-labelledby="offline-title">
+          <h3 id="offline-title">Your projects aren’t loaded</h3>
+          <p>The server couldn’t be reached, so nothing from your workspace is shown. Use <b>Try again</b> at the top once it’s back.</p>
+        </section>
+
+        <section class="psc-l-first" *ngIf="!hasProjects && !sync.loadError()" aria-labelledby="first-title">
           <svg class="psc-l-first-art" viewBox="0 0 220 150" aria-hidden="true" focusable="false">
             <ellipse cx="110" cy="136" rx="78" ry="8" class="shadow" />
             <path d="M44 46 a10 10 0 0 1 10-10 h34 l12 12 h66 a10 10 0 0 1 10 10 v62 a10 10 0 0 1-10 10 H54 a10 10 0 0 1-10-10z" class="folder-back" />

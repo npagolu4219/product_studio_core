@@ -18,9 +18,21 @@ const chosen: Record<string, number> = (() => {
   try { return JSON.parse(localStorage.getItem(COLOR_KEY) || '{}') ?? {}; } catch { return {}; }
 })();
 
+/** With the API, a picked colour is also saved on the project (registered by PscMockDataService). */
+let colorSync: ((id: string, colorIndex: number) => void) | null = null;
+export function registerProjectColorSync(fn: (id: string, colorIndex: number) => void): void {
+  colorSync = fn;
+}
+
 export function setProjectColor(id: string, colorIndex: number): void {
   chosen[id] = colorIndex;
   try { localStorage.setItem(COLOR_KEY, JSON.stringify(chosen)); } catch { /* keep in memory only */ }
+  colorSync?.(id, colorIndex);
+}
+
+/** Colours from the server (API mode, at start). Not sent back. */
+export function applyProjectColors(colors: Record<string, number>): void {
+  Object.assign(chosen, colors);
 }
 
 /** Stable gradient per project: seeded projects keep their colour; new ones cycle through the pool. */
