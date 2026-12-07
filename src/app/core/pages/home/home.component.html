@@ -206,8 +206,8 @@
                   </div>
                 </ng-container>
                 <ng-template #askDone>
-                  <p class="psc-ask-note" *ngIf="q.status === 'paused'">Paused. Switch to <strong>Guided</strong> to carry on with the questions.</p>
-                  <p class="psc-ask-note" *ngIf="q.status === 'open'">Waiting for an answer. Switch to <strong>Guided</strong> to answer it.</p>
+                  <p class="psc-ask-note" *ngIf="guidedEnabled && q.status === 'paused'">Paused. Switch to <strong>Guided</strong> to carry on with the questions.</p>
+                  <p class="psc-ask-note" *ngIf="guidedEnabled && q.status === 'open'">Waiting for an answer. Switch to <strong>Guided</strong> to answer it.</p>
                 </ng-template>
               </section>
 
@@ -240,8 +240,9 @@
         <!-- One chat, two ways to talk: guided questions or free conversation -->
         <div class="psc-mode-bar" *ngIf="showModeSwitch">
           <div class="psc-mode-switch" role="radiogroup" aria-label="Conversation mode">
-            <button type="button" role="radio" [attr.aria-checked]="chatMode === 'guided'" [class.on]="chatMode === 'guided'" [disabled]="isTyping"
-              (click)="setChatMode('guided')" data-tip="The AI asks one question at a time to learn the project">
+            <button type="button" role="radio" [attr.aria-checked]="chatMode === 'guided'" [class.on]="chatMode === 'guided'" [disabled]="isTyping || !guidedEnabled"
+              [class.psc-mode-off]="!guidedEnabled" [attr.aria-disabled]="!guidedEnabled || null"
+              (click)="setChatMode('guided')" [attr.data-tip]="guidedEnabled ? 'The AI asks one question at a time to learn the project' : 'Guided questions aren’t available yet'">
               <lucide-icon name="list-checks" [size]="13"></lucide-icon>Guided
             </button>
             <button type="button" role="radio" [attr.aria-checked]="chatMode === 'chat'" [class.on]="chatMode === 'chat'" [disabled]="isTyping"
@@ -254,7 +255,7 @@
             <button type="button" class="psc-mode-skip" (click)="skipQuestion()" [disabled]="isTyping">Skip</button>
           </span>
           <ng-template #modeHint>
-            <span class="psc-mode-note">{{ chatMode === 'guided' ? 'Guided questions' : activeConversation ? 'Free conversation. The AI knows the project brief.' : 'Choose Guided to have the AI ask about the project first.' }}</span>
+            <span class="psc-mode-note">{{ chatMode === 'guided' ? 'Guided questions' : activeConversation || !guidedEnabled ? 'Free conversation. The AI knows the project brief.' : 'Choose Guided to have the AI ask about the project first.' }}</span>
           </ng-template>
         </div>
 

@@ -1569,9 +1569,12 @@ export class HomeComponent implements OnInit, AfterViewChecked, OnDestroy {
   /** message id → options picked on a multi-answer question (until sent). */
   private interviewPicks: Record<string, string[]> = {};
 
+  /** Guided mode is switched off for now (FEATURES.guidedMode): the switch shows greyed out and chats stay in Chat. */
+  readonly guidedEnabled: boolean = FEATURES.guidedMode;
+
   /** Guided or Chat. A new chat is a free conversation until Guided is chosen. */
   get chatMode(): ChatMode {
-    return this.activeConversation?.mode ?? 'chat';
+    return this.guidedEnabled ? this.activeConversation?.mode ?? 'chat' : 'chat';
   }
 
   /** The Guided / Chat switch shows in project chats (not while a catalog agent runs the chat). */
@@ -1586,7 +1589,7 @@ export class HomeComponent implements OnInit, AfterViewChecked, OnDestroy {
   }
 
   setChatMode(mode: ChatMode): void {
-    if (mode === this.chatMode || this.isTyping) return;
+    if (mode === this.chatMode || this.isTyping || (mode === 'guided' && !this.guidedEnabled)) return;
     if (this.activeConversation) {
       this.conversations.setMode(this.activeConversation.id, mode);
       this.shouldScroll = true;

@@ -263,6 +263,15 @@
     &:hover:not(:disabled):not(.on) { color: var(--psc-text-strong); }
     &.on { color: #fff; background: var(--psc-gradient-brand); box-shadow: 0 3px 10px rgb(var(--psc-primary-rgb) / .28); }
     &:disabled { cursor: default; opacity: .7; }
+    // Switched off (FEATURES.guidedMode): plainly grey and not clickable.
+    &.psc-mode-off, &.psc-mode-off:disabled {
+      color: var(--psc-text-muted);
+      background: transparent;
+      box-shadow: none;
+      opacity: .45;
+      filter: grayscale(1);
+      cursor: not-allowed;
+    }
     &:focus-visible { outline: 2px solid rgb(var(--psc-primary-rgb) / .5); outline-offset: 1px; }
   }
 }
