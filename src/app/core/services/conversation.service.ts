@@ -7,6 +7,7 @@ import { buildArtifactContent } from '../constants/artifact-content';
 import { ClarifyRequest, clarifyOf, clarifyQuestionsFor, clarifySummary } from '../constants/clarify-questions';
 import { ChatMode, INTERVIEW_NEXT_STEPS, InterviewAsk, InterviewQuestion, interviewOf, looksLikeQuestion } from '../constants/project-interview';
 import { ProjectBriefService } from './project-brief.service';
+import { FEATURES } from '../constants/features';
 import { PscMockDataService } from './psc-mock-data.service';
 import { AGENT_ARTIFACTS, AGENT_KINDS, AgentIndexEntry, agentPhase, getAgent, phaseLabel } from '../constants/agent-catalog';
 
@@ -156,15 +157,20 @@ export class ConversationService {
     if (fromDescription) this.brief.record(projectId, 'problem', description);
 
     const now = new Date().toISOString();
-    const next = this.brief.next(projectId);
+    const guided = FEATURES.guidedMode;
+    const next = guided ? this.brief.next(projectId) : null;
     const known = this.brief.lines(projectId);
-    const intro = known.length && !fromDescription
+    const intro = !guided
+      ? (known.length ? `Welcome back to **${name}**. I already know:\n${known.map(l => `• ${l}`).join('\n')}` : `Welcome to **${name}**!`)
+      : known.length && !fromDescription
       ? `Welcome back to **${name}**. I already know:\n${known.map(l => `• ${l}`).join('\n')}`
       : `Welcome to **${name}**! I’ll ask a few quick questions to understand the project, one at a time.` +
         (fromDescription ? `\n\nFrom your description I already have the problem: “${this.truncate(description, 140).replace(/[.!]+$/, '')}”, so I’ll skip that one.` : '');
     const how = next
       ? `\n\nPick an answer, type your own, or skip. Prefer to just talk? Switch to **Chat** in the prompt bar at any time. I’ll remember what you’ve told me in every chat for this project.`
-      : `\n\nThere’s nothing more I need to ask, so let’s just talk. Ask me anything, or pick a document type in the prompt bar.`;
+      : guided
+        ? `\n\nThere’s nothing more I need to ask, so let’s just talk. Ask me anything, or pick a document type in the prompt bar.`
+        : `\n\nAsk me anything about the project, or pick a document type in the prompt bar.`;
 
     const messages: AiMessage[] = [{ ...this.aiBase(), id: this.messageId('assistant'), content: intro + how, timestamp: now, metadata: { guided: true } }];
     if (next) messages.push(this.askMessage(next.question, next.index, next.total, ''));
@@ -196,6 +202,7 @@ export class ConversationService {
   setMode(id: string, mode: ChatMode): void {
     const c = this.getConversation(id);
     if (!c || (c.mode ?? 'chat') === mode || this.isPending(id)) return;
+    if (mode === 'guided' && !FEATURES.guidedMode) return;
 
     if (mode === 'chat') {
       const open = this.openInterview(id);
@@ -220,7 +227,7 @@ export class ConversationService {
   /** The question in this chat that is waiting for an answer (Guided mode only). */
   openInterview(conversationId: string): { message: AiMessage; ask: InterviewAsk } | null {
     const c = this.getConversation(conversationId);
-    if (!c || c.mode !== 'guided') return null;
+    if (!c || c.mode !== 'guided' || !FEATURES.guidedMode) return null;
     for (let i = c.messages.length - 1; i >= 0; i--) {
       const ask = interviewOf(c.messages[i]);
       if (ask) return ask.status === 'open' ? { message: c.messages[i], ask } : null;

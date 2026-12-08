@@ -5,6 +5,8 @@
 export const FEATURES = {
   /** Agent Catalog page in the nav, and the Agents picker and agent chip in the chat prompt bar. */
   agentCatalog: false,
+  /** Guided mode in project chats (the AI asks questions one at a time). Off: the switch is greyed out and chats are free conversation. */
+  guidedMode: false,
   pmBuddy: false,
   repository: false,
   backgroundJobs: false,
